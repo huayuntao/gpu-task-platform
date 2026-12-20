@@ -1,0 +1,53 @@
+{
+ "args": {
+  "vc": "11cb48",
+  "week": 8,
+  "machines": 4,
+  "policy": "fifo",
+  "limit": null,
+  "reserve": null,
+  "speed": 2000
+ },
+ "users": 25,
+ "gpus": 32,
+ "wait_hours": {
+  "all": {
+   "n": 1509,
+   "mean": 2.09,
+   "p50": 0.01,
+   "p90": 8.4,
+   "max": 79.91
+  },
+  "top_user": {
+   "n": 987,
+   "mean": 1.43,
+   "p50": 0.01,
+   "p90": 6.58,
+   "max": 11.97
+  },
+  "others": {
+   "n": 522,
+   "mean": 3.33,
+   "p50": 0.01,
+   "p90": 11.09,
+   "max": 79.91
+  },
+  "gpu8": {
+   "n": 1,
+   "mean": 79.91,
+   "p50": 79.91,
+   "p90": 79.91,
+   "max": 79.91
+  },
+  "gpu1": {
+   "n": 1328,
+   "mean": 1.44,
+   "p50": 0.01,
+   "p90": 6.31,
+   "max": 11.97
+  }
+ },
+ "users_waiting_over_1h_median": 7,
+ "utilization_in_week": 0.643,
+ "finish_day": 10.6
+}

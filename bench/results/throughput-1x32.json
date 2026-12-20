@@ -1,0 +1,31 @@
+{
+ "args": {
+  "ports": "8170",
+  "threads": 32,
+  "users": 20,
+  "tasks": 5000
+ },
+ "submit_per_s": 854,
+ "process_per_s": 138,
+ "success_once": 5000,
+ "attempts": 5000,
+ "notices": 5000,
+ "last_notice_after_s": 13.6,
+ "latency_ms": {
+  "submit": {
+   "p50": 20.8,
+   "p95": 82.1,
+   "p99": 92.7
+  },
+  "claim": {
+   "p50": 108.2,
+   "p95": 306.7,
+   "p99": 390.6
+  },
+  "finish": {
+   "p50": 17.5,
+   "p95": 92.1,
+   "p99": 101.5
+  }
+ }
+}

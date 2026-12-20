@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>显卡任务平台</title>
+<link rel="stylesheet" href="style.css">
+<script src="vendor/vue.global.prod.js"></script>
+</head>
+<body>
+<div id="app" v-cloak>
+  <form v-if="!me" class="card login" @submit.prevent="login">
+    <h1>显卡任务平台</h1>
+    <label>登录令牌 <input v-model="token" type="password" autocomplete="off" required></label>
+    <button class="primary">登录</button>
+    <p class="error" role="alert">{{ error }}</p>
+  </form>
+
+  <template v-else>
+    <header>
+      <h1>显卡任务平台</h1>
+      <span>{{ me.name }}{{ me.admin ? '（管理员）' : '' }}，最多同时用 {{ me.maxGpu }} 张卡</span>
+      <button @click="logout">退出</button>
+    </header>
+
+    <section class="workers">
+      <div v-for="w in workers" :key="w.id" class="card">
+        <b>{{ w.name }}</b>
+        <span :class="w.online ? 'ok' : 'bad'">{{ w.online ? '在线' : '离线' }}</span>
+        <span v-if="!w.enabled" class="bad">已停用</span>
+        <span>显卡 {{ w.gpuUsed }} / {{ w.gpuTotal }} 使用中</span>
+        <span v-if="w.running" class="hint">{{ w.running }}</span>
+      </div>
+    </section>
+
+    <section v-if="notices.length" class="card">
+      <div class="title"><h2>通知（{{ notices.length }}）</h2><button @click="readNotices">全部已读</button></div>
+      <ul><li v-for="n in notices" :key="n.id"><a href="#" @click.prevent="openNotice(n)">{{ n.text }}</a> <span class="hint">{{ time(n.createdAt) }}</span></li></ul>
+    </section>
+
+    <form class="card submit" @submit.prevent="submit">
+      <h2>提交任务</h2>
+      <label>脚本
+        <select v-model="form.scriptId" @change="resetParams">
+          <option v-for="s in scripts" :key="s.id" :value="s.id">{{ s.name }}</option>
+        </select>
+      </label>
+      <fieldset class="tabs">
+        <button v-for="(label, key) in modes" :key="key" type="button" :class="{ on: mode === key }" :aria-pressed="mode === key" @click="mode = key; resetParams()">{{ label }}</button>
+      </fieldset>
+      <p v-if="mode === 'search'" class="hint">先填一组基准参数，再给想搜索的参数填范围。第一组跑基准，之后由 Optuna 根据已有结果推荐下一组。</p>
+      <label v-for="(def, name) in defs" :key="name">{{ name }}
+        <select v-if="options(def)" v-model="form.params[name]" :multiple="multi" :size="multi ? Math.min(options(def).length, 4) : null" required>
+          <option v-for="v in options(def)" :key="v" :value="v">{{ v }}</option>
+        </select>
+        <input v-else-if="multi" v-model="form.params[name]" placeholder="逗号分开" required>
+        <input v-else type="number" v-model.number="form.params[name]" :min="def.min" :max="def.max"
+               :step="def.type === 'int' ? 1 : 'any'" required>
+      </label>
+      <label>显卡数 <input type="number" v-model.number="form.gpuNeed" min="1" :max="me.maxGpu" required></label>
+      <template v-if="mode === 'search'">
+        <h3>搜索范围（不填就固定用基准值）</h3>
+        <label v-for="(def, name) in defs" v-show="def.type !== 'dataset'" :key="name">{{ name }}
+          <select v-if="options(def)" v-model="search.ranges[name]" multiple :size="Math.min(options(def).length, 4)">
+            <option v-for="v in options(def)" :key="v" :value="v">{{ v }}</option>
+          </select>
+          <span v-else class="range">
+            <input type="number" v-model.number="search.ranges[name].min" :min="def.min" :max="def.max" step="any" :aria-label="name + ' 最小'" placeholder="从">
+            <input type="number" v-model.number="search.ranges[name].max" :min="def.min" :max="def.max" step="any" :aria-label="name + ' 最大'" placeholder="到">
+          </span>
+        </label>
+        <h3>怎么搜</h3>
+        <label>看哪个指标 <select v-model="search.metric" required><option v-for="m in metricNames" :key="m">{{ m }}</option></select></label>
+        <label>一共跑几组 <input type="number" v-model.number="search.trials" min="2" max="100" required></label>
+        <label>同时跑几组 <input type="number" v-model.number="search.parallel" min="1" :max="me.maxGpu" required></label>
+        <template v-if="script.estimate">
+          <label class="check"><input type="checkbox" v-model="search.limit"> 限制资源，是基准的几倍</label>
+          <span v-if="search.limit" class="range">
+            <input type="number" v-model.number="search.minRatio" min="0" max="1" step="any" aria-label="资源下限" required>
+            <input type="number" v-model.number="search.maxRatio" min="1" step="any" aria-label="资源上限" required>
+          </span>
+        </template>
+        <label class="check"><input type="checkbox" v-model="search.prune"> 明显落后就提前停止</label>
+        <template v-if="search.prune">
+          <label>先跑完几组再比 <input type="number" v-model.number="search.pruneTrials" min="1" required></label>
+          <label>每组至少跑几轮 <input type="number" v-model.number="search.pruneSteps" min="1" required></label>
+        </template>
+      </template>
+      <label v-if="me.admin && mode === 'single'">优先级 <input type="number" v-model.number="form.priority" min="0" max="9" required></label>
+      <button class="primary" :disabled="busy || (multi && !combinations)">{{ multi ? `提交 ${combinations} 个任务` : mode === 'search' ? '开始搜索' : '提交' }}</button>
+      <p class="hint">{{ script && script.description }}</p>
+    </form>
+
+    <p class="error" role="alert">{{ error }}</p>
+
+    <section v-if="batches.length" class="card">
+      <h2>批量任务</h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>批次</th><th>脚本</th><th>提交人</th><th>进度</th><th>提交时间</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="b in batches" :key="b.id">
+              <td>{{ b.id }}</td><td>{{ b.scriptName }}</td><td>{{ b.userName }}</td><td>{{ progress(b) }}</td><td>{{ time(b.createdAt) }}</td>
+              <td class="actions">
+                <button @click="openBatch(b.id)">结果和排名</button>
+                <button v-if="b.failed" @click="actBatch(b.id, 'retry-failed')">重跑失败的</button>
+                <button v-if="b.waiting + b.running || b.searchStatus === 'RUNNING'" @click="actBatch(b.id, 'cancel')">取消</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section v-if="batch" class="card" ref="batch">
+      <div class="title"><h2>第 {{ batch.batch.id }} 批：{{ batch.batch.scriptName }}，{{ progress(batch.batch) }}</h2><button @click="batch = null">关闭</button></div>
+      <template v-if="batch.search">
+        <p>计划跑 {{ searchConfig.trials }} 组，同时 {{ searchConfig.parallel }} 组，看 {{ searchConfig.metric }}。基准：<code>{{ searchConfig.baseline }}</code></p>
+        <p v-if="batch.search.note" class="advice">{{ batch.search.note }}</p>
+        <figure v-if="chart" class="chart">
+          <figcaption>每一轮的 {{ chart.metric }}
+            <span class="key best">最好的</span><span class="key other">其他</span><span class="key pruned">提前停止</span></figcaption>
+          <svg viewBox="0 0 760 260" role="img" :aria-label="`${chart.lines.length} 组训练每一轮的 ${chart.metric}，具体数值见下表`"
+               @mousemove="moveOnChart" @mouseleave="hover = null" @click="hover && open(hover.line.id)">
+            <clipPath id="plot"><rect x="46" y="4" width="626" height="230"/></clipPath>
+            <g v-for="t in chart.yTicks" :key="'y' + t.v"><line class="grid" x1="46" x2="664" :y1="t.y" :y2="t.y"/><text x="40" :y="t.y + 4" text-anchor="end">{{ t.v }}</text></g>
+            <text v-for="t in chart.xTicks" :key="'x' + t.v" :x="t.x" y="248" text-anchor="middle">{{ t.v }}</text>
+            <text x="676" y="248">轮</text>
+            <g clip-path="url(#plot)">
+              <template v-for="l in chart.lines" :key="l.id">
+                <polyline :points="l.path" :class="[l.kind, { lit: hover?.line.id === l.id }]"/>
+                <circle v-if="l.kind !== 'other'" :cx="l.last.x" :cy="l.last.y" r="4" :class="l.kind"/>
+              </template>
+              <circle v-if="hover" :cx="hover.dot.x" :cy="hover.dot.y" r="5" :class="hover.line.kind"/>
+            </g>
+            <template v-for="l in chart.lines" :key="'t' + l.id"><text v-if="l.kind === 'best'" :x="l.last.x + 10" :y="l.last.y + 4">任务 {{ l.id }}</text></template>
+          </svg>
+          <p class="hint">{{ hover ? `任务 ${hover.line.id}（${labels[hover.line.status]}），第 ${hover.dot.step} 轮：${hover.dot.value}` : '鼠标移到线上看数值，点一下打开这个任务。' }}</p>
+        </figure>
+        <label v-if="batch.batch.skipped" class="check"><input type="checkbox" v-model="showSkipped"> 显示因资源超出范围而跳过的 {{ batch.batch.skipped }} 组</label>
+      </template>
+      <p class="hint">名次和 = 各指标名次相加，越小越好。点表头换排序。</p>
+      <div class="scroll">
+        <table>
+          <thead><tr>
+            <th>任务</th><th v-for="p in batchTable.params" :key="p">{{ p }}</th><th>状态</th>
+            <th v-for="m in batchTable.metrics" :key="m.name"><button class="sort" :class="{ on: sortBy === m.name }" @click="sortBy = m.name">{{ m.name }}{{ m.arrow }}</button></th>
+            <th><button class="sort" :class="{ on: sortBy === '' }" @click="sortBy = ''">名次和</button></th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="r in batchTable.rows" :key="r.taskId">
+              <td class="actions"><a href="#" @click.prevent="open(r.taskId)">{{ r.taskId }}</a>
+                <button v-if="r.status === 'SUCCESS'" :class="{ on: picked.includes(r.taskId) }" @click="pick(r.taskId)">对比</button></td>
+              <td v-for="p in batchTable.params" :key="p">{{ r.values[p] }}</td>
+              <td><span class="status" :class="r.status">{{ labels[r.status] }}</span> <span class="hint">{{ r.status === 'FAILED' ? r.failReason : r.note }}</span></td>
+              <td v-for="m in batchTable.metrics" :key="m.name">{{ r.metrics?.[m.name] }} <span v-if="r.ranks?.byMetric[m.name]" class="hint">第 {{ r.ranks.byMetric[m.name] }}</span></td>
+              <td>{{ r.ranks?.sum }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="tabs">
+        <button v-for="(label, key) in filters" :key="key" :class="{ on: filter === key }" @click="setFilter(key)">{{ label }}</button>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>编号</th><th>脚本</th><th>提交人</th><th>状态</th><th>执行次数</th><th>显卡</th><th>执行机</th><th>提交时间</th><th>用时</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="t in tasks" :key="t.id">
+              <td>{{ t.id }}</td><td>{{ t.scriptName }}</td><td>{{ t.userName }}</td>
+              <td><span class="status" :class="t.status">{{ statusText(t) }}</span></td>
+              <td>{{ t.attempt }}</td><td>{{ t.gpuNeed }}</td><td>{{ t.workerName || '未分配' }}</td>
+              <td>{{ time(t.createdAt) }}</td><td>{{ duration(t) }}</td>
+              <td class="actions">
+                <button @click="open(t.id)">详情</button>
+                <button v-if="t.status === 'WAITING' || (t.status === 'RUNNING' && !t.cancelRequested)" @click="act(t.id, 'cancel')">取消</button>
+                <button v-if="t.status === 'FAILED' || t.status === 'CANCELLED'" @click="act(t.id, 'retry')">重跑</button>
+                <button v-if="t.status === 'SUCCESS'" :class="{ on: picked.includes(t.id) }" @click="pick(t.id)">对比</button>
+              </td>
+            </tr>
+            <tr v-if="!tasks.length"><td colspan="10" class="empty">还没有任务</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <button v-if="hasMore" @click="more">加载更早的任务</button>
+      <p v-if="picked.length" class="hint">已选任务 {{ picked[0] }}，再点另一个任务的“对比”。</p>
+    </section>
+
+    <section v-if="experiment" class="card" ref="experiment">
+      <div class="title"><h2>{{ experimentView.title }}</h2><button @click="experiment = null">关闭</button></div>
+      <div v-if="experimentView.metrics" class="scroll">
+        <table class="metrics">
+          <thead><tr><th>指标</th><th v-for="h in experimentView.heads" :key="h">{{ h }}</th><th>变化</th></tr></thead>
+          <tbody><tr v-for="m in experimentView.metrics" :key="m.name"><td>{{ m.name }}</td><td>{{ m.a }}</td><td>{{ m.b }}</td><td>{{ m.change }}</td></tr></tbody>
+        </table>
+      </div>
+      <div v-for="p in experimentView.parts" :key="p.title">
+        <h3>{{ p.title }}</h3>
+        <div v-if="p.changes.length" class="scroll">
+          <table>
+            <thead><tr><th>在哪</th><th>是什么</th><th v-for="h in p.heads" :key="h">{{ h }}</th></tr></thead>
+            <tbody><tr v-for="c in p.changes" :key="c.part + c.name"><td>{{ c.part }}</td><td>{{ c.name }}</td><td>{{ c.a ?? '（没有）' }}</td><td>{{ c.b ?? '（没有）' }}</td></tr></tbody>
+          </table>
+        </div>
+        <template v-for="c in p.code" :key="c.part + c.file">
+          <p>{{ c.part }} 的代码 <code>{{ c.file }}</code> 改了：</p>
+          <pre class="diff"><span v-for="(l, i) in c.lines" :key="i" :class="{ add: /^\d+ \+ /.test(l), del: /^\d+ - /.test(l) }">{{ l }}
+</span></pre>
+        </template>
+        <p v-if="p.heads && !p.changes.length && !p.code.length" class="hint">参数、数据、代码都一样。</p>
+        <ol v-if="p.steps" class="steps">
+          <li v-for="s in p.steps" :key="s.name"><b>{{ s.name }}</b> <code v-if="Object.keys(s.params).length">{{ s.params }}</code>
+            <span class="hint"> 任务 {{ s.taskId }}{{ s.decision ? `，${s.decision.by} 确认时去掉 ${s.decision.remove.length} 个` : '' }}</span></li>
+        </ol>
+      </div>
+    </section>
+
+    <section v-if="detail" class="card" ref="detail">
+      <div class="title"><h2>任务 {{ detail.task.id }}</h2><button @click="detail = null">关闭</button></div>
+      <p>参数：<code>{{ detail.task.params }}</code> <button v-if="usesData(detail.task)" @click="showExperiment(detail.task.id)">数据从哪来</button></p>
+      <p v-if="detail.task.note" class="advice"><b>{{ labels[detail.task.status] }}</b> {{ detail.task.note }}</p>
+      <p v-if="!detail.attempts.length" class="hint">还没有开始执行。</p>
+      <div v-for="a in detail.attempts" :key="a.attempt">
+        <h3>第 {{ a.attempt }} 次，{{ a.workerName }}，{{ attemptText(a) }}</h3>
+        <p v-if="a.advice" class="advice"><b>{{ a.analyzedBy === 'LLM' ? '大模型判断（仅供参考）' : '失败原因' }}</b> {{ a.advice }}</p>
+        <p v-if="a.metrics">指标：<code>{{ a.metrics }}</code></p>
+        <p v-if="a.codeHash" class="hint">代码版本 {{ a.codeHash.slice(0, 8) }}，命令 <code>{{ JSON.parse(a.command).join(' ') }}</code></p>
+        <pre v-if="!a.endedAt">{{ detail.liveLog || '（还没有日志，几秒后刷新）' }}</pre>
+        <pre v-else-if="a.logTail">{{ a.logTail }}</pre>
+      </div>
+    </section>
+
+    <form v-if="pipelines.length" class="card submit" @submit.prevent="startRun">
+      <h2>处理一份数据</h2>
+      <label v-if="pipelines.length > 1">流程
+        <select v-model="runForm.pipelineId" @change="resetRunParams"><option v-for="p in pipelines" :key="p.id" :value="p.id">{{ p.name }}</option></select>
+      </label>
+      <label>数据名 <input v-model="runForm.name" placeholder="夜间道路" maxlength="50" required></label>
+      <label>原始数据目录 <input v-model="runForm.source" placeholder="data/raw 下的目录名" pattern="[A-Za-z0-9_\-]{1,100}" required></label>
+      <template v-for="s in pipeline?.steps" :key="s.name">
+        <label v-for="(def, name) in JSON.parse(s.params)" :key="name">{{ s.name }}：{{ name }}
+          <input type="number" v-model.number="runForm.params[s.name][name]" :min="def.min" :max="def.max" :step="def.type === 'int' ? 1 : 'any'" required>
+        </label>
+      </template>
+      <button class="primary" :disabled="busy">开始处理</button>
+      <p class="hint">{{ pipeline?.steps.map(s => s.name).join(' → ') }}。每一步是一个不用显卡的任务，原始数据不会被改动。</p>
+    </form>
+
+    <section v-if="runs.length" class="card">
+      <h2>数据处理</h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>编号</th><th>数据</th><th>原始目录</th><th>提交人</th><th>进度</th><th>开始时间</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="r in runs" :key="r.id">
+              <td>{{ r.id }}</td><td>{{ r.name }}</td><td>{{ r.source }}</td><td>{{ r.userName }}</td>
+              <td><span :class="{ bad: r.status === 'CONFIRMING' }">{{ runStatus(r) }}</span></td><td>{{ time(r.createdAt) }}</td>
+              <td class="actions">
+                <button @click="openRun(r.id)">{{ r.status === 'CONFIRMING' ? '去确认' : '详情' }}</button>
+                <button v-if="r.status === 'RUNNING' || r.status === 'CONFIRMING'" @click="actRun(r.id, 'cancel')">取消</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section v-if="run" class="card" ref="run">
+      <div class="title"><h2>数据处理 {{ run.run.id }}：{{ run.run.name }}{{ run.dataset ? ' v' + run.dataset.version : '' }}，{{ runStatus(run.run) }}</h2><button @click="run = report = null">关闭</button></div>
+      <ol class="steps">
+        <li v-for="s in runSteps" :key="s.n" :class="{ now: s.n === run.run.step }">
+          <b>{{ s.name }}</b> <code v-if="Object.keys(s.params).length">{{ s.params }}</code>
+          <template v-if="s.task"> <span class="status" :class="s.task.status">{{ labels[s.task.status] }}</span>
+            <a href="#" @click.prevent="open(s.task.taskId)">任务 {{ s.task.taskId }}</a>
+            <button v-if="s.task.status === 'FAILED' || s.task.status === 'CANCELLED'" @click="act(s.task.taskId, 'retry')">重跑这一步</button>
+            <span v-if="s.task.metrics && s.task.metrics !== '{}'" class="hint">{{ s.task.metrics }}</span></template>
+          <span v-if="s.decision" class="hint">{{ s.decision.by }} 于 {{ time(s.decision.at) }} 确认，去掉 {{ s.decision.remove.length }} 个</span>
+        </li>
+      </ol>
+      <div v-if="report">
+        <p class="advice">{{ report.summary }}</p>
+        <div class="items">
+          <label v-for="i in report.items" :key="i.id" class="item" :class="{ gone: i.checked }">
+            <img v-if="i.image" :src="i.image" alt="">
+            <span><input type="checkbox" v-model="i.checked" :disabled="i.required"> 去掉</span>
+            <span>{{ i.id }}</span><span class="hint">{{ i.text }}</span>
+          </label>
+        </div>
+        <button class="primary" @click="confirmRun">确认，去掉 {{ report.items.filter(i => i.checked).length }} 个，继续下一步</button>
+      </div>
+    </section>
+
+    <section v-if="datasets.length" class="card">
+      <h2>数据版本</h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>版本</th><th>数量</th><th>位置</th><th>制作方法</th><th>提交人</th><th>发布时间</th></tr></thead>
+          <tbody><tr v-for="d in datasets" :key="d.id">
+            <td>{{ d.name }} v{{ d.version }}</td><td>{{ counts(d) }}</td><td>{{ d.path }}</td><td>数据处理 {{ d.runId }}</td><td>{{ d.userName }}</td><td>{{ time(d.createdAt) }}</td>
+          </tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section v-if="me.admin" class="card">
+      <h2>管理</h2>
+      <div class="admin">
+        <div>
+          <h3>每人限额</h3>
+          <p v-for="u in admin.users" :key="u.id">
+            {{ u.name }}：用 {{ u.usedGpu }}，排队 {{ u.waiting }}，限额 {{ u.maxGpu }}
+            <button @click="setQuota(u)">修改</button>
+          </p>
+        </div>
+        <div>
+          <h3>执行机</h3>
+          <p v-for="w in workers" :key="w.id">{{ w.name }} <button @click="toggleWorker(w)">{{ w.enabled ? '停用' : '启用' }}</button></p>
+        </div>
+        <div>
+          <h3>最近变更</h3>
+          <p v-for="c in admin.changes" :key="c.id">{{ time(c.createdAt) }} {{ c.actor }} 修改{{ c.target }}：{{ c.oldValue }} → {{ c.newValue }}</p>
+          <p v-if="!admin.changes.length" class="hint">还没有变更。</p>
+        </div>
+      </div>
+    </section>
+  </template>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

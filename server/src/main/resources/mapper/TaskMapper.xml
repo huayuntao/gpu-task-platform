@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.jobprep.gputask.task.TaskMapper">
+
+    <sql id="select">
+        SELECT t.id, t.user_id, t.submit_no, t.script_id, t.params, t.gpu_need, t.priority, t.status, t.attempt,
+               t.worker_id, t.cancel_requested, t.next_run_at, t.created_at, t.started_at, t.finished_at,
+               u.name AS user_name, s.name AS script_name, w.name AS worker_name, t.batch_id, t.note, t.run_id, t.run_step
+    </sql>
+
+    <sql id="names">
+        JOIN app_user u ON u.id = t.user_id
+        JOIN script s ON s.id = t.script_id
+        LEFT JOIN worker w ON w.id = t.worker_id   <!-- 等待中的任务还没有执行机，用 JOIN 会查不出来 -->
+    </sql>
+
+    <select id="findById" resultType="com.jobprep.gputask.task.Task">
+        <include refid="select"/> FROM task t <include refid="names"/>
+        WHERE t.id = #{id}
+    </select>
+
+    <select id="findBySubmitNo" resultType="com.jobprep.gputask.task.Task">
+        <include refid="select"/> FROM task t <include refid="names"/>
+        WHERE t.user_id = #{userId} AND t.submit_no = #{submitNo}
+    </select>
+
+    <!-- 先取出这一页的任务，再去关联名字。直接关联时 MySQL 会从很小的脚本表开始，把任务表整个扫一遍再排序 -->
+    <select id="list" resultType="com.jobprep.gputask.task.Task">
+        <include refid="select"/>
+        FROM (
+            SELECT * FROM task
+            <where>
+                <if test="userId != null">AND user_id = #{userId}</if>
+                <if test="status != null">AND status = #{status}</if>
+                <if test="beforeId != null">AND id &lt; #{beforeId}</if>
+            </where>
+            ORDER BY id DESC
+            LIMIT #{limit}
+        ) t <include refid="names"/>
+        ORDER BY t.id DESC
+    </select>
+
+    <!-- 每个有任务在排队的人：限额多少，现在占了多少 -->
+    <sql id="waitingUsers">
+        (SELECT d.user_id, u.max_gpu,
+                (SELECT COALESCE(SUM(r.gpu_need), 0) FROM task r WHERE r.user_id = d.user_id AND r.status = 'RUNNING') AS used
+         FROM (SELECT DISTINCT user_id FROM task WHERE status = 'WAITING') d
+         JOIN app_user u ON u.id = d.user_id) q
+    </sql>
+
+    <!--
+        LATERAL：对左边的每个人，各执行一次右边的子查询，取出排在最前的一个任务。
+        idx_task_claim 本身就是排好序的，读到第一个合适的就可以停。要做到这一点得指定索引，并且把排序写成和索引完全一致的列；
+        只写 priority DESC, id 时，MySQL 会把这个人排队的任务全读出来再排序。
+    -->
+    <select id="fairCandidates" resultType="com.jobprep.gputask.task.TaskMapper$Candidate">
+        SELECT h.id, q.user_id, h.gpu_need
+        FROM <include refid="waitingUsers"/>
+        JOIN LATERAL (
+            SELECT t.id, t.gpu_need, t.priority FROM task t FORCE INDEX (idx_task_claim)
+            WHERE t.status = 'WAITING' AND t.user_id = q.user_id
+              AND t.gpu_need BETWEEN #{minGpu} AND #{freeGpu} AND t.gpu_need &lt;= q.max_gpu - q.used
+              AND (t.next_run_at IS NULL OR t.next_run_at &lt;= NOW(3))
+            ORDER BY t.status, t.user_id, t.priority DESC, t.id LIMIT 1
+        ) h
+        ORDER BY h.priority DESC, q.used, h.id
+        LIMIT #{limit}
+    </select>
+
+    <select id="fifoCandidates" resultType="com.jobprep.gputask.task.TaskMapper$Candidate">
+        SELECT t.id, t.user_id, t.gpu_need
+        FROM <include refid="waitingUsers"/>
+        JOIN task t ON t.status = 'WAITING' AND t.user_id = q.user_id
+        WHERE t.gpu_need BETWEEN #{minGpu} AND #{freeGpu} AND t.gpu_need &lt;= q.max_gpu - q.used
+          AND (t.next_run_at IS NULL OR t.next_run_at &lt;= NOW(3))
+        ORDER BY t.priority DESC, t.id
+        LIMIT #{limit}
+    </select>
+
+    <!-- 等太久的大任务里最早的一个；提交人限额不够的不算，攒了卡它也跑不了 -->
+    <select id="starvingBigTask" resultType="com.jobprep.gputask.task.TaskMapper$Candidate">
+        SELECT t.id, t.user_id, t.gpu_need
+        FROM task t FORCE INDEX (idx_task_big)
+        JOIN app_user u ON u.id = t.user_id
+        WHERE t.status = 'WAITING' AND t.gpu_need BETWEEN 2 AND #{gpuTotal}
+          AND t.queued_at &lt; NOW(3) - INTERVAL #{waitSeconds} SECOND
+          AND (t.next_run_at IS NULL OR t.next_run_at &lt;= NOW(3))
+          AND t.gpu_need &lt;= u.max_gpu
+              - (SELECT COALESCE(SUM(r.gpu_need), 0) FROM task r WHERE r.user_id = t.user_id AND r.status = 'RUNNING')
+        ORDER BY t.queued_at, t.id
+        LIMIT 1
+    </select>
+
+    <!-- 装得下 gpuNeed 张卡的在线机器里，现在空卡最多的是哪台 -->
+    <select id="workerWithMostFreeGpu" resultType="long">
+        SELECT w.id FROM worker w
+        WHERE w.enabled AND w.gpu_total &gt;= #{gpuNeed} AND w.last_seen_at &gt; NOW(3) - INTERVAL 15 SECOND
+        ORDER BY w.gpu_total
+            - (SELECT COALESCE(SUM(r.gpu_need), 0) FROM task r WHERE r.status = 'RUNNING' AND r.worker_id = w.id) DESC, w.id
+        LIMIT 1
+    </select>
+</mapper>

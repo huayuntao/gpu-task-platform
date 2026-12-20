@@ -1,0 +1,72 @@
+{
+ "all": {
+  "batch": 9,
+  "skipped": 37,
+  "gpu_seconds": 497.0,
+  "baseline": {
+   "psnr": 30.57,
+   "params_k": 29.22,
+   "bicubic_psnr": 22.946,
+   "ms_per_image": 0.812
+  },
+  "best": {
+   "lr": 0.00239,
+   "batch": 32,
+   "depth": 8,
+   "width": 16,
+   "epochs": 30,
+   "psnr": 30.802,
+   "params_k": 19.3,
+   "bicubic_psnr": 22.946,
+   "ms_per_image": 1.207
+  }
+ },
+ "replay": [
+  {
+   "rule": "跑完 5 组、每组满 5 轮后开始",
+   "stopped": 19,
+   "gpu_seconds": 255.5,
+   "saved": "49%",
+   "best_rank_stopped": 2
+  },
+  {
+   "rule": "跑完 5 组、每组满 10 轮后开始",
+   "stopped": 19,
+   "gpu_seconds": 291.9,
+   "saved": "41%",
+   "best_rank_stopped": 2
+  },
+  {
+   "rule": "跑完 10 组、每组满 10 轮后开始",
+   "stopped": 15,
+   "gpu_seconds": 345.1,
+   "saved": "31%",
+   "best_rank_stopped": 6
+  },
+  {
+   "rule": "跑完 10 组、每组满 20 轮后开始",
+   "stopped": 15,
+   "gpu_seconds": 417.2,
+   "saved": "16%",
+   "best_rank_stopped": 6
+  }
+ ],
+ "pruned_run": {
+  "batch": 10,
+  "success": 12,
+  "pruned": 18,
+  "skipped": 32,
+  "gpu_seconds": 387.0,
+  "best": {
+   "lr": 0.00164,
+   "batch": 32,
+   "depth": 3,
+   "width": 32,
+   "epochs": 30,
+   "psnr": 30.895,
+   "params_k": 29.22,
+   "bicubic_psnr": 22.946,
+   "ms_per_image": 0.635
+  }
+ }
+}

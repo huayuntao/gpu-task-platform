@@ -1,0 +1,58 @@
+server:
+  port: ${PORT:8070}
+  address: 127.0.0.1        # 只监听本机，用 SSH 隧道访问
+  shutdown: graceful
+
+spring:
+  application:
+    name: gpu-task-server
+  datasource:
+    url: ${DB_URL:jdbc:mysql://127.0.0.1:3306/gpu_task?connectionTimeZone=%2B08:00&forceConnectionTimeZoneToSession=true&connectTimeout=3000&socketTimeout=15000}
+    username: ${DB_USER:gpu_task}
+    password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 20
+      connection-timeout: 3000
+  data:
+    redis:
+      url: ${REDIS_URL:redis://127.0.0.1:6379/0}
+      connect-timeout: 500ms
+      timeout: 500ms         # Redis 只放可以丢的数据，宁可放弃也不要拖慢主流程
+  rabbitmq:
+    addresses: ${MQ_URL:amqp://127.0.0.1:5672}
+    publisher-confirm-type: correlated
+    listener:
+      simple:
+        prefetch: 10
+        concurrency: 2
+        default-requeue-rejected: false   # 重试 3 次仍失败，转到死信队列
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 3
+  task:
+    scheduling:
+      pool:
+        size: 5              # 收租约、发消息、采样、推荐参数互不耽误
+
+mybatis:
+  mapper-locations: classpath:mapper/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+
+gputask:
+  seed-file: ${SEED_FILE:}   # 用户、执行机、脚本的初始数据，含令牌，不进仓库
+  lease-seconds: ${LEASE_SECONDS:30}
+  max-auto-retries: 3
+  reserve-after-seconds: ${RESERVE_AFTER_SECONDS:0}
+  submit-per-minute: ${SUBMIT_PER_MINUTE:30}
+  scheduler: ${SCHEDULER:fair}
+  reap-interval-ms: 5000
+  relay-interval-ms: 500
+  search-interval-ms: 2000
+  suggest-command: ${SUGGEST_COMMAND:python3,search/suggest.py}   # 要用装了 Optuna 的 Python
+  llm:                       # 不填密钥就不用大模型，规则认不出的标为“未知”
+    api-key: ${TASK_LLM_KEY:}
+    base-url: ${TASK_LLM_URL:https://api.deepseek.com}
+    model: ${TASK_LLM_MODEL:deepseek-flash}

@@ -1,0 +1,7 @@
+server/target/
+__pycache__/
+*.pyc
+*.log
+# 令牌、数据库密码、日志等运行时文件
+run/
+.env
