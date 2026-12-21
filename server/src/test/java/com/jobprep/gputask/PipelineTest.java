@@ -46,9 +46,9 @@ class PipelineTest extends DbTest {
     /** 三步：检查（要确认）→ 裁剪 → 发布。 */
     @BeforeEach
     void register() {
-        scripts.register("检查", "", "[\"check\", \"{plan}\"]", "{\"plan\": {\"type\": \"int\", \"min\": 1, \"max\": 99, \"default\": 10}}", "{}", null, false);
-        scripts.register("裁剪", "", "[\"crop\", \"{size}\"]", "{\"size\": {\"type\": \"int\", \"min\": 2, \"max\": 999, \"default\": 128}}", "{}", null, false);
-        scripts.register("发布", "", "[\"publish\"]", "{}", "{}", null, false);
+        scripts.register("检查", "", "[\"check\", \"{plan}\"]", "{\"plan\": {\"type\": \"int\", \"min\": 1, \"max\": 99, \"default\": 10}}", "{}", null, false, 1800);
+        scripts.register("裁剪", "", "[\"crop\", \"{size}\"]", "{\"size\": {\"type\": \"int\", \"min\": 2, \"max\": 999, \"default\": 128}}", "{}", null, false, 1800);
+        scripts.register("发布", "", "[\"publish\"]", "{}", "{}", null, false, 1800);
         pipelines.register("红外", "[{\"script\": \"检查\", \"confirm\": true}, {\"script\": \"裁剪\"}, {\"script\": \"发布\"}]");
         pipeline = pipelines.pipelines().get(0).id();
     }

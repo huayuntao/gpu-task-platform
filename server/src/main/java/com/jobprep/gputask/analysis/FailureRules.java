@@ -12,9 +12,14 @@ public final class FailureRules {
     private record Rule(String reason, Pattern pattern, String advice, boolean retryable) {
     }
 
+    static final String STUCK = "STUCK";
+
     private static final String KILLED_ADVICE = "进程被强制结束，多半是内存（不是显存）超限。减少数据加载进程或分批读数据。";
 
     private static final List<Rule> RULES = List.of(
+            // 这一行是执行机停掉任务以后加在日志最后的
+            new Rule(STUCK, Pattern.compile("^执行机：.*没有新的输出"), "训练一直没有新输出，被当作卡住停掉了。"
+                    + "检查数据加载进程、多卡通信有没有互相等待；如果脚本本来就很久才输出一次，请管理员把时限调大。", true),
             rule("GPU_OOM", "CUDA out of memory|CUDA_OUT_OF_MEMORY|torch\\.(cuda\\.)?OutOfMemoryError",
                     "显存不够。调小批大小或模型，原样重跑还会失败。"),
             rule("GPU_INCOMPATIBLE", "no kernel image is available|is not compatible with the current PyTorch",

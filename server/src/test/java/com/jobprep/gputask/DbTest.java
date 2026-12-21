@@ -60,7 +60,7 @@ abstract class DbTest {
         auth.saveWorker("w2", Tokens.sha256("w2"), 4);
         scripts.register("train", "", "[\"python\", \"train.py\", \"--epochs\", \"{epochs}\", \"--mode\", \"{mode}\"]", """
                 {"epochs": {"type": "int", "min": 1, "max": 50, "default": 5},
-                 "mode": {"type": "enum", "values": ["normal", "oom"], "default": "normal"}}""", "{\"psnr\": \"max\", \"ms\": \"min\"}", "[\"cost\", \"{epochs}\"]", true);
+                 "mode": {"type": "enum", "values": ["normal", "oom"], "default": "normal"}}""", "{\"psnr\": \"max\", \"ms\": \"min\"}", "[\"cost\", \"{epochs}\"]", true, 1800);
         alice = auth.findUser(Tokens.sha256("a"));
         bob = auth.findUser(Tokens.sha256("b"));
         admin = auth.findUser(Tokens.sha256("c"));

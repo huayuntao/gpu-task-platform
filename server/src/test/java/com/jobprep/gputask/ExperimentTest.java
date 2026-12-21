@@ -45,11 +45,11 @@ class ExperimentTest extends DbTest {
     @BeforeEach
     void register() {
         scripts.register("降噪", "", "[\"denoise\", \"{strength}\"]",
-                "{\"strength\": {\"type\": \"float\", \"min\": 0, \"max\": 5, \"default\": 0.4}}", "{}", null, false);
-        scripts.register("发布", "", "[\"publish\"]", "{}", "{}", null, false);
+                "{\"strength\": {\"type\": \"float\", \"min\": 0, \"max\": 5, \"default\": 0.4}}", "{}", null, false, 1800);
+        scripts.register("发布", "", "[\"publish\"]", "{}", "{}", null, false, 1800);
         pipelines.register("红外", "[{\"script\": \"降噪\", \"confirm\": true}, {\"script\": \"发布\"}]");
         scripts.register("超分", "", "[\"python\", \"ir.py\", \"--data\", \"{data}\", \"--digest\", \"{data.digest}\", \"--lr\", \"{lr}\"]", """
-                {"data": {"type": "dataset"}, "lr": {"type": "float", "min": 0, "max": 1, "default": 0.01}}""", "{\"psnr\": \"max\"}", null, true);
+                {"data": {"type": "dataset"}, "lr": {"type": "float", "min": 0, "max": 1, "default": 0.01}}""", "{\"psnr\": \"max\"}", null, true, 1800);
         train = scripts.findByName("超分").id();
     }
 

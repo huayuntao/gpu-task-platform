@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jobprep.gputask.auth.AuthConfig;
 import com.jobprep.gputask.auth.Caller;
 import com.jobprep.gputask.common.ApiException;
+import com.jobprep.gputask.event.DeadLetters;
 import com.jobprep.gputask.event.MqConfig;
 import com.jobprep.gputask.script.Script;
 import com.jobprep.gputask.script.ScriptMapper;
@@ -40,13 +41,17 @@ public class AdminController {
 
     private final AmqpAdmin mq;
 
+    private final DeadLetters dead;
+
     private final ObjectMapper om;
 
-    public AdminController(OpsMapper ops, ScriptMapper scripts, WorkerMapper workers, AmqpAdmin mq, ObjectMapper om) {
+    public AdminController(OpsMapper ops, ScriptMapper scripts, WorkerMapper workers, AmqpAdmin mq,
+            DeadLetters dead, ObjectMapper om) {
         this.ops = ops;
         this.scripts = scripts;
         this.workers = workers;
         this.mq = mq;
+        this.dead = dead;
         this.om = om;
     }
 
@@ -83,6 +88,16 @@ public class AdminController {
             out.put(name, q == null ? "不存在" : Map.of("messages", q.getMessageCount(), "consumers", q.getConsumerCount()));
         }
         return out;
+    }
+
+    /** 把处理失败的消息发回原来的队列。没有放进事务：消息发出去以后不能回滚。 */
+    @PostMapping("/queues/dead/resend")
+    public Map<String, Integer> resendDead(@RequestAttribute(AuthConfig.CALLER) Caller admin) {
+        int sent = dead.resend();
+        if (sent > 0) {
+            ops.logChange(admin.name(), "处理失败的消息", sent + " 条", "重新投递");
+        }
+        return Map.of("sent", sent);
     }
 
     @Transactional

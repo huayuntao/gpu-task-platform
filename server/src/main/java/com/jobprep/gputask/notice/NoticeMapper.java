@@ -23,6 +23,15 @@ public interface NoticeMapper {
     void insertForRun(@Param("userId") long userId, @Param("taskId") long taskId, @Param("runId") long runId,
             @Param("text") String text);
 
+    /** 上一条还没读，就不再重复提醒。 */
+    @Insert("""
+            INSERT INTO notification (user_id, text)
+            SELECT u.id, #{text} FROM app_user u
+            WHERE u.role = 'ADMIN' AND NOT EXISTS (
+                SELECT 1 FROM notification n WHERE n.user_id = u.id AND n.is_read = 0 AND n.text = #{text})
+            """)
+    void insertForAdmins(String text);
+
     @Select("""
             SELECT id, task_id, batch_id, run_id, text, created_at FROM notification
             WHERE user_id = #{userId} AND is_read = 0 ORDER BY id DESC LIMIT 20

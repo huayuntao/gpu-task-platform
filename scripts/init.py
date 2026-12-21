@@ -16,13 +16,14 @@ DATABASES = ("gpu_task", "gpu_task_test")
 PYTHON = os.environ.get("TASK_PYTHON", sys.executable)
 SCRIPTS = [{
     "name": "演示训练",
-    "description": "用随机数据训练一个小网络。mode 选 oom 或 missing_file 可以故意制造失败。",
+    "description": "用随机数据训练一个小网络。mode 选 oom 或 missing_file 可以故意制造失败，选 hang 会跑到一半卡住。",
     "command": [PYTHON, str(ROOT / "demo" / "train_demo.py"), "--epochs", "{epochs}", "--lr", "{lr}", "--mode", "{mode}"],
     "params": {
         "epochs": {"type": "int", "min": 1, "max": 50, "default": 5},
         "lr": {"type": "float", "min": 0.00001, "max": 1, "default": 0.01},
-        "mode": {"type": "enum", "values": ["normal", "oom", "missing_file"], "default": "normal"},
+        "mode": {"type": "enum", "values": ["normal", "oom", "missing_file", "hang"], "default": "normal"},
     },
+    "idleLimitS": 60,       # 它每秒输出一次，一分钟没动静就是卡住了；别的脚本用默认的半小时
 }, {
     "name": "超分小模型",
     "description": "训练一个 2 倍超分小网络（图片是程序生成的），比较清晰度、模型大小和速度。",

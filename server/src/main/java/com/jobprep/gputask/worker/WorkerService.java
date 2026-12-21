@@ -14,6 +14,7 @@ import com.jobprep.gputask.common.ApiException;
 import com.jobprep.gputask.common.TaskSettings;
 import com.jobprep.gputask.event.Outbox;
 import com.jobprep.gputask.experiment.CodeStore;
+import com.jobprep.gputask.script.Script;
 import com.jobprep.gputask.script.ScriptMapper;
 import com.jobprep.gputask.script.ScriptParams;
 import com.jobprep.gputask.search.EarlyStop;
@@ -87,8 +88,8 @@ public class WorkerService {
         this.tx = tx;
     }
 
-    /** input 是要写成文件给脚本读的 JSON，大多数任务没有。 */
-    public record ClaimedTask(long taskId, int attempt, int gpuNeed, List<String> command, String input) {
+    /** input 是要写成文件给脚本读的 JSON，大多数任务没有。idleLimitS：多少秒没有新输出就当作卡住，0 表示不管。 */
+    public record ClaimedTask(long taskId, int attempt, int gpuNeed, List<String> command, String input, int idleLimitS) {
     }
 
     /** 脚本某一轮的指标。 */
@@ -171,9 +172,10 @@ public class WorkerService {
             return null;
         }
         Task t = tasks.findById(c.id());
-        List<String> command = scriptParams.buildCommand(scripts.findById(t.scriptId()), t.params());
+        Script script = scripts.findById(t.scriptId());
+        List<String> command = scriptParams.buildCommand(script, t.params());
         attempts.insert(t.id(), t.attempt(), workerId, scriptParams.json(command));
-        return new ClaimedTask(t.id(), t.attempt(), t.gpuNeed(), command, tasks.input(t.id()));
+        return new ClaimedTask(t.id(), t.attempt(), t.gpuNeed(), command, tasks.input(t.id()), script.idleLimitS());
     }
 
     /** 续租，顺便带上最新的日志和指标。 */

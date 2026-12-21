@@ -18,7 +18,7 @@ import org.springframework.context.annotation.Configuration;
  * task.failed → [task.analysis] 判断失败原因 → task.analyzed
  * task.success、task.analyzed → [task.notify] 通知提交人
  * task.success → [task.pipeline] 数据处理流水线开始下一步
- * 处理 3 次仍失败的消息 → [task.dead]，等人来看
+ * 处理 3 次仍失败的消息 → [task.dead]，通知管理员，修好以后重新投递（见 {@link DeadLetters}）
  */
 @Configuration
 public class MqConfig {

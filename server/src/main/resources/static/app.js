@@ -16,7 +16,7 @@ Vue.createApp({
     me: null, scripts: [], workers: [], tasks: [], notices: [], detail: null,
     batches: [], batch: null, sortBy: '', mode: 'single', hover: null, showSkipped: false,
     search: { metric: '', trials: 20, parallel: 1, limit: true, minRatio: 0.5, maxRatio: 1.2, prune: true, pruneTrials: 5, pruneSteps: 5, ranges: {} },
-    admin: { users: [], changes: [] },
+    admin: { users: [], changes: [], dead: 0 },
     pipelines: [], runs: [], datasets: [], run: null, report: null, picked: [], experiment: null,
     runForm: { submitNo: crypto.randomUUID(), pipelineId: null, name: '', source: '', params: {} },
     filter: '', hasMore: false, error: '', busy: false,
@@ -237,8 +237,9 @@ Vue.createApp({
         Object.assign(this, { workers, notices, batches, runs, datasets });
         if (this.run) await this.showRun(this.run.run.id, true);
         if (this.me?.admin) {
-          const [users, changes] = await Promise.all([this.api('/admin/users'), this.api('/admin/changes?limit=8')]);
-          this.admin = { users, changes };
+          const [users, changes, queues] = await Promise.all([this.api('/admin/users'), this.api('/admin/changes?limit=8'),
+            this.api('/admin/queues').catch(() => ({}))]);      // RabbitMQ 停了也不能影响其他内容
+          this.admin = { users, changes, dead: queues['task.dead']?.messages || 0 };
         }
         const openedBatch = this.batch?.batch.id;
         if (openedBatch) {
@@ -270,7 +271,7 @@ Vue.createApp({
         this.$refs.detail.scrollIntoView({ block: 'nearest' });
       });
     },
-    openNotice(n) { return n.runId ? this.openRun(n.runId) : n.batchId ? this.openBatch(n.batchId) : this.open(n.taskId); },
+    openNotice(n) { return n.runId ? this.openRun(n.runId) : n.batchId ? this.openBatch(n.batchId) : n.taskId && this.open(n.taskId); },
     // 点两个任务的“对比”，就打开它们的对比
     pick(id) {
       this.picked = this.picked.includes(id) ? [] : [...this.picked, id].sort((a, b) => a - b);
@@ -325,6 +326,9 @@ Vue.createApp({
       const value = prompt(`${u.name} 最多同时用几张卡？`, u.maxGpu);
       if (value === null) return;
       return this.guard(async () => { await this.api(`/admin/users/${u.id}/max-gpu`, { value: Number(value) }); await this.refresh(); });
+    },
+    resendDead() {
+      return this.guard(async () => { await this.api('/admin/queues/dead/resend', {}); await this.refresh(); });
     },
     toggleWorker(w) {
       return this.guard(async () => { await this.api(`/admin/workers/${w.id}/enabled`, { value: !w.enabled }); await this.refresh(); });

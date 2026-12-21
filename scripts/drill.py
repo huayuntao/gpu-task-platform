@@ -137,10 +137,51 @@ def resume_from_checkpoint():
     return {"第 2 次执行的第一行": log.splitlines()[0], **r}
 
 
+def training_hangs():
+    """训练到一半卡住：进程还在、显卡也占着。后面的人要等多久，卡住的会不会一直重跑。"""
+    i = submit("member1", mode="hang")[1]["id"]
+    until("训练到第 2 轮", lambda: "epoch 2/" in (call("member1", f"/tasks/{i}")[1]["liveLog"] or ""))
+    begin = time.time()
+    j = submit("member2", epochs=1)[1]["id"]
+    until("排在后面的人开始", lambda: call("member2", f"/tasks/{j}")[1]["task"]["attempt"] == 1)
+    waited = round(time.time() - begin)
+    # 判断出原因之前会短暂显示“失败”，所以等到通知发出来，才是真的结束
+    told = wait_notice("member1", i, "卡住", timeout=300)
+    r = summary(i)
+    return {"排在后面的人等了多少秒": waited, "通知": told,
+            "通知条数": int(sql(f"SELECT COUNT(*) FROM notification WHERE task_id = {i}")), **r}
+
+
+def notice_table_broken():
+    """通知写不进数据库：消息处理 3 次都失败。管理员知不知道，修好以后能不能补发。"""
+    dead = lambda: call("admin", "/admin/queues")[1]["task.dead"]["messages"]
+    if dead():
+        raise SystemExit("死信队列里本来就有消息，先处理掉")
+    until("别的任务都结束", lambda: sql("SELECT COUNT(*) FROM task WHERE status IN ('WAITING', 'RUNNING')") == "0")
+    time.sleep(10)          # 它们的通知也要先处理完，否则进死信的可能是别人的消息
+    old = call("admin", "/notices")[1]
+    if old:                 # 上次的提醒还没读，平台不会再发，会误以为这次马上就收到了
+        call("admin", f"/notices/read?maxId={old[0]['id']}", {})
+    sql("RENAME TABLE notification TO notification_away")
+    try:
+        i = submit("member1", epochs=1)[1]["id"]
+        r = summary(i)
+        failed = until("消息进入死信队列", lambda: dead() == 1)
+    finally:
+        sql("RENAME TABLE notification_away TO notification")
+    told = until("管理员收到提醒", lambda: any("处理失败" in n["text"] for n in call("admin", "/notices")[1]))
+    count = lambda: int(sql(f"SELECT COUNT(*) FROM notification WHERE task_id = {i}"))
+    before = count()
+    sent = call("admin", "/admin/queues/dead/resend", {})[1]["sent"]
+    ok = wait_notice("member1", i, "已完成")
+    return {"任务结束后几秒进死信": failed, "修好后几秒管理员收到提醒": told, "投递前的通知条数": before, "重新投递": sent,
+            "补上了通知": ok, "通知条数": count(), "死信还剩": dead(), **r}
+
+
 DRILLS = {"1": ("执行机被强制结束", worker_killed), "2": ("两份平台中的一份被强制结束", one_platform_killed),
           "3": ("两份平台都停 35 秒", all_platforms_down), "4": ("MySQL 停 35 秒", mysql_down),
           "5": ("RabbitMQ 停机时任务失败", rabbitmq_down), "6": ("Redis 停机", redis_down), "7": ("取消正在训练的任务", cancel_running),
-          "8": ("从检查点接着训练", resume_from_checkpoint)}
+          "8": ("从检查点接着训练", resume_from_checkpoint), "9": ("训练卡住不动", training_hangs), "10": ("通知处理失败", notice_table_broken)}
 
 if __name__ == "__main__":
     for k in sys.argv[1:] or DRILLS:

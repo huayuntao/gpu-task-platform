@@ -36,8 +36,8 @@ class FakeClient:
         self.finished.append(body)
 
 
-def task(task_id, code, gpu=1):
-    return {"taskId": task_id, "attempt": 1, "gpuNeed": gpu, "command": [sys.executable, "-c", code]}
+def task(task_id, code, gpu=1, idle=0):
+    return {"taskId": task_id, "attempt": 1, "gpuNeed": gpu, "command": [sys.executable, "-c", code], "idleLimitS": idle}
 
 
 def alive(pid):
@@ -201,6 +201,43 @@ json.dump({'items': given['remove'] * 2}, open(out + '/report.json', 'w'))
             time.sleep(0.02)
         self.assertEqual(client.finished[0]["exitCode"], -9)
         self.assertFalse(alive(child))
+
+    def test_stuck_task_is_stopped_and_never_counted_as_success(self):
+        """收到停止信号后正常退出的脚本，退出码是 0，但它没有跑完。"""
+        done = self.run_until(FakeClient([task(1, "import signal, sys, threading; signal.signal(signal.SIGTERM, lambda *_: (print('保存'), sys.exit(0)));"
+                                                  "print('epoch 1', flush=True); threading.Event().wait()", idle=0.5)]), 1)[0]
+        self.assertNotEqual(done["exitCode"], 0)
+        self.assertIn("epoch 1", done["logTail"])
+        self.assertIn("没有新的输出", done["logTail"].splitlines()[-1])
+        self.assertEqual(self.worker.free, ["0"])
+
+    def test_slow_task_that_still_writes_metrics_is_not_stuck(self):
+        code = ("import os, time\nfor i in range(8):\n    time.sleep(0.2)\n"
+                "    open(os.environ['TASK_OUTPUT_DIR'] + '/progress.jsonl', 'a').write('{\"step\": %d, \"loss\": 1}\\n' % i)")
+        self.assertEqual(self.run_until(FakeClient([task(1, code, idle=1)]), 1)[0]["exitCode"], 0)
+
+    def test_old_outputs_are_removed_but_not_those_of_running_tasks(self):
+        self.dir = tempfile.mkdtemp()
+        old = time.time() - 40 * 86400
+        for name in ("5-1", "6-1", "7-1"):
+            folder = Path(self.dir, f"{name}-output")
+            folder.mkdir()
+            (folder / "model.pt").write_text("x")
+            log = Path(self.dir, f"{name}.log")
+            log.write_text("x")
+            if name != "7-1":
+                os.utime(folder, (old, old))
+                os.utime(log, (old, old))
+        Path(self.dir, "note.txt").write_text("x")
+        os.utime(Path(self.dir, "note.txt"), (old, old))
+        client = FakeClient([{**task(6, "import threading; threading.Event().wait()"), "attempt": 2}])
+        worker = Worker(client, ("0",), self.dir, keep_days=30)
+        worker.claim()          # 任务 6 重跑，可能正在用上一次的检查点
+        worker.clean()
+        left = {p.name for p in Path(self.dir).iterdir()}
+        worker.stop()
+        self.assertFalse({"5-1-output", "5-1.log"} & left)
+        self.assertTrue({"6-1-output", "6-1.log", "7-1-output", "7-1.log", "note.txt"} <= left)
 
     def test_lost_lease_discards_result(self):
         client = FakeClient([task(1, "import time;time.sleep(30)")], action="STOP")

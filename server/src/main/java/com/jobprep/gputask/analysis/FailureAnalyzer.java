@@ -61,7 +61,9 @@ public class FailureAnalyzer {
                 return;
             }
             attempts.saveReason(e.taskId(), e.attempt(), d.reason(), d.advice(), d.by());
-            boolean retrying = d.retryable() && tasks.autoRetry(e.taskId(), e.attempt(), settings.maxAutoRetries()) == 1;
+            // 卡住只自动重跑一次：偶尔卡住的能救回来；每次都卡住的，不能反复占着显卡干等
+            int maxRetries = d.reason().equals(FailureRules.STUCK) ? 1 : settings.maxAutoRetries();
+            boolean retrying = d.retryable() && tasks.autoRetry(e.taskId(), e.attempt(), maxRetries) == 1;
             if (!retrying) {
                 outbox.add("task.analyzed", Map.of("taskId", e.taskId(), "attempt", e.attempt()));
             }

@@ -1,0 +1,53 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: 后端、执行机、数据处理
+    runs-on: ubuntu-latest
+    # 测试连真实的 MySQL、Redis、RabbitMQ：要验证的正是行锁、事务和消息
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_DATABASE: gpu_task_test
+          MYSQL_USER: gpu_task
+          MYSQL_PASSWORD: ci-only
+          MYSQL_ROOT_PASSWORD: ci-only
+        ports: ["3306:3306"]
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pci-only" --health-interval 5s --health-timeout 5s --health-retries 30
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+      rabbitmq:
+        image: rabbitmq:3
+        env:
+          RABBITMQ_DEFAULT_VHOST: test
+        ports: ["5672:5672"]
+        options: --health-cmd "rabbitmq-diagnostics -q check_port_connectivity" --health-interval 10s --health-timeout 10s --health-retries 20
+    env:
+      TZ: Asia/Shanghai
+      DB_URL: jdbc:mysql://127.0.0.1:3306/gpu_task_test?connectionTimeZone=%2B08:00&forceConnectionTimeZoneToSession=true&allowPublicKeyRetrieval=true&useSSL=false&connectTimeout=3000&socketTimeout=15000
+      DB_PASSWORD: ci-only
+      REDIS_URL: redis://127.0.0.1:6379/1
+      MQ_URL: amqp://guest:guest@127.0.0.1:5672/test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install optuna numpy scipy pillow
+      - run: |
+          python -m unittest discover -s worker/tests
+          python -m unittest discover -s search/tests
+          python -m unittest discover -s pipeline/tests
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: SUGGEST_COMMAND=python,$GITHUB_WORKSPACE/search/suggest.py mvn -B -ntp test
+        working-directory: server

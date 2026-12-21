@@ -21,6 +21,9 @@ public class SeedRunner implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(SeedRunner.class);
 
+    /** 没单独设置的脚本，半小时没有新输出就算卡住。 */
+    private static final int IDLE_LIMIT_S = 1800;
+
     private final String seedFile;
 
     private final ObjectMapper om;
@@ -56,7 +59,8 @@ public class SeedRunner implements ApplicationRunner {
         for (JsonNode s : seed.path("scripts")) {
             scripts.register(s.get("name").asText(), s.path("description").asText(), s.get("command").toString(),
                     s.get("params").toString(), s.has("metrics") ? s.get("metrics").toString() : "{}",
-                    s.has("estimate") ? s.get("estimate").toString() : null, s.path("gpu").asBoolean(true));
+                    s.has("estimate") ? s.get("estimate").toString() : null, s.path("gpu").asBoolean(true),
+                    s.path("idleLimitS").asInt(IDLE_LIMIT_S));
         }
         for (JsonNode p : seed.path("pipelines")) {
             pipelines.register(p.get("name").asText(), p.get("steps").toString());

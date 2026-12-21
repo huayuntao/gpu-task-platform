@@ -24,6 +24,9 @@ MUTATIONS = [
     ("重复的通知消息不去重", "notice/Notifier.java", "Long.parseLong(messageId)) == 0", "Long.parseLong(messageId)) < 0", "RecoveryTest"),
     ("任务删掉后还处理它的消息", "notice/Notifier.java", "        if (t == null) {\n            return;", "        if (t == null && e.attempt() < 0) {\n            return;", "RecoveryTest"),
     ("重复的失败消息不去重", "analysis/FailureAnalyzer.java", "Long.parseLong(messageId)) == 0", "Long.parseLong(messageId)) < 0", "RecoveryTest"),
+    ("每次都卡住也反复重跑", "analysis/FailureAnalyzer.java", "d.reason().equals(FailureRules.STUCK) ? 1 : settings.maxAutoRetries()", "settings.maxAutoRetries()", "RecoveryTest"),
+    ("重新投递时所有队列都收一遍", "event/DeadLetters.java", "basicPublish(\"\", queue,", "basicPublish(MqConfig.EXCHANGE, m.getEnvelope().getRoutingKey(),", "RecoveryTest"),
+    ("同一个提醒反复发给管理员", "notice/NoticeMapper.java", "n.is_read = 0 AND n.text = #{text}", "n.id < 0 AND n.text = #{text}", "RecoveryTest"),
     ("整批结束的通知不防重复", BATCH, " AND notified_round < #{round}", "", "BatchTest"),
     ("会自动重试的也算整批结束", BATCH, " OR (t.status = 'FAILED' AND a.fail_reason IS NULL)", "", "BatchTest"),
     ("重跑失败的不算新一轮", "batch/BatchService.java", "            batches.nextRound(id);\n", "", "BatchTest"),
@@ -48,7 +51,7 @@ MUTATIONS = [
     ("必须去掉的可以不去掉", PIPELINE, "item.path(\"required\").asBoolean() && ", "false && ", "PipelineTest"),
     ("不看是不是本人的", PIPELINE, "r == null || (!caller.admin() && r.userId() != caller.id())", "r == null", "PipelineTest"),
     ("取消处理时不取消任务", PIPELINE, "        runs.cancelTasks(id);\n", "", "PipelineTest"),
-    ("确认时不看轮到哪一步", PIPELINE, "        Run run = mine(caller, id);\n        if (run.step()", "        Run run = mine(caller, id);\n        if (false && run.step()", "PipelineTest"),
+    ("同一步可以确认两次", PIPELINE, "if (runs.move(id, req.step(), CONFIRMING, RUNNING, 1) == 0) {", "if (runs.move(id, req.step(), CONFIRMING, RUNNING, 1) < 0) {", "PipelineTest"),
     ("处理数据也占显卡名额", WORKER, "boolean cpu = freeCpu > 0 && tasks.cpuTaskWaiting();", "boolean cpu = false;", "PipelineTest"),
     # 实验记录
     ("不检查数据版本在不在", "script/ScriptParams.java", "value.isTextual() && datasets.findByLabel(value.asText()) != null ? null", "true ? null", "ExperimentTest"),

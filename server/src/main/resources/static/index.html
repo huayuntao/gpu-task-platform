@@ -321,6 +321,7 @@
         </div>
         <div>
           <h3>最近变更</h3>
+          <p v-if="admin.dead" class="error">有 {{ admin.dead }} 条消息处理失败 <button @click="resendDead">修好了，重新投递</button></p>
           <p v-for="c in admin.changes" :key="c.id">{{ time(c.createdAt) }} {{ c.actor }} 修改{{ c.target }}：{{ c.oldValue }} → {{ c.newValue }}</p>
           <p v-if="!admin.changes.length" class="hint">还没有变更。</p>
         </div>

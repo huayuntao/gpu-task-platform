@@ -1,5 +1,6 @@
 """演示用的小训练任务：用随机数据在显卡上训练一个小网络。mode 用来故意制造失败。"""
 import argparse
+import threading
 import time
 
 import torch
@@ -7,7 +8,7 @@ import torch
 p = argparse.ArgumentParser()
 p.add_argument("--epochs", type=int, default=5)
 p.add_argument("--lr", type=float, default=0.01)
-p.add_argument("--mode", choices=["normal", "oom", "missing_file"], default="normal")
+p.add_argument("--mode", choices=["normal", "oom", "missing_file", "hang"], default="normal")
 a = p.parse_args()
 
 if a.mode == "missing_file":
@@ -30,5 +31,7 @@ for epoch in range(1, a.epochs + 1):
         loss.backward()
         opt.step()
     print(f"epoch {epoch}/{a.epochs} loss {loss.item():.4f}", flush=True)
+    if a.mode == "hang" and epoch == 2:
+        threading.Event().wait()        # 模拟数据加载或多卡通信互相等待：进程还在，显卡也占着，就是不往下走
     time.sleep(1)
 print("训练完成", flush=True)

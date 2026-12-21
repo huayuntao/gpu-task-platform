@@ -6,11 +6,13 @@
   GPU_IDS       这台机器能用的显卡编号，比如 0 或 0,1
   LOG_DIR       日志目录，完整日志留在本机
   CPU_SLOTS     同时最多跑几个不用显卡的任务，默认 2
+  KEEP_DAYS     日志和检查点留几天，默认 30，0 表示一直留着
 任务的其他环境变量（比如数据目录 DATA_DIR）会原样传给脚本。
 """
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import time
@@ -179,20 +181,35 @@ class Job:
     code: dict                  # 启动时的代码。跑到一半有人改了文件，记录的仍然是实际用的
     kill_at: float = None       # 正在停止：到这个时间还没退出就强制结束
     discard: bool = False       # 任务已经不归这台机器，结果不用交
+    stuck: bool = False         # 太久没有新输出，被当作卡住停掉
+    size: int = -1              # 日志和指标文件上次有多大
+    changed_at: float = 0       # 上次变大是什么时候
 
     @property
     def key(self):
         return self.task["taskId"], self.task["attempt"]
 
+    def idle_seconds(self):
+        """多久没有新输出了。看文件大小，不看 CPU 或显卡占用：死循环和互相等待时，占用率也可能是满的。"""
+        size = sum(p.stat().st_size for p in (self.log_path, self.progress.path) if p.exists())
+        if size != self.size:
+            self.size, self.changed_at = size, time.monotonic()
+        return time.monotonic() - self.changed_at
+
+    def stop(self):
+        self.kill_at = time.monotonic() + KILL_AFTER_SECONDS
+        signal_group(self.proc.pid, signal.SIGTERM)
+
 
 class Worker:
-    def __init__(self, client, gpu_ids, log_dir, cpu_slots=2):
+    def __init__(self, client, gpu_ids, log_dir, cpu_slots=2, keep_days=0):
         self.client = client
         self.free = list(gpu_ids)       # 空闲的显卡编号
         self.cpu_slots = cpu_slots
         self.jobs = []                  # 正在跑的任务
         self.results = []               # 已经跑完、还没交成功的结果
         self.last_renew = 0
+        self.keep_days, self.next_clean = keep_days, 0
         self.log_dir = Path(log_dir)
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.state_file = self.log_dir / "running.json"
@@ -202,6 +219,7 @@ class Worker:
         self.collect()
         self.renew()
         self.report()
+        self.clean()
         self.claim()
 
     # ---------- 领取和启动 ----------
@@ -273,23 +291,33 @@ class Worker:
             if action in ("CANCEL", "STOP") and job.kill_at is None:
                 print(f"停止 任务 {job.key}：{'用户取消或提前停止' if action == 'CANCEL' else '平台已收回'}", flush=True)
                 job.discard = action == "STOP"
-                job.kill_at = time.monotonic() + KILL_AFTER_SECONDS
-                signal_group(job.proc.pid, signal.SIGTERM)
+                job.stop()
 
     def collect(self):
-        """找出已经结束的进程，释放显卡。"""
+        """找出已经结束的进程，释放显卡；停掉卡住的。"""
         still = []
         for job in self.jobs:
             if job.proc.poll() is None:
-                if job.kill_at is not None and time.monotonic() > job.kill_at:
-                    signal_group(job.proc.pid, signal.SIGKILL)
+                limit = job.task.get("idleLimitS")
+                if job.kill_at is not None:
+                    if time.monotonic() > job.kill_at:
+                        signal_group(job.proc.pid, signal.SIGKILL)
+                elif limit and job.idle_seconds() > limit:
+                    print(f"停止 任务 {job.key}：{limit} 秒没有新的输出", flush=True)
+                    job.stuck = True
+                    job.stop()
                 still.append(job)
                 continue
             signal_group(job.proc.pid, signal.SIGKILL)      # 主进程退出了，子进程可能还占着显卡
             if job.discard:
                 self.free.extend(job.gpus)
-            else:
-                self.finish(job.task, job.proc.returncode, job.gpus, job.log_path, job.progress, job.code)
+                continue
+            if job.stuck:       # 等进程退出了再写，否则会被它自己的输出盖掉。平台靠这一行认出是卡住
+                with open(job.log_path, "ab") as log:
+                    log.write(f"\n执行机：{job.task['idleLimitS']} 秒没有新的输出，当作卡住，已停止\n".encode())
+            # 有的脚本收到停止信号会保存检查点、正常退出，但它并没有跑完，不能算成功
+            exit_code = job.proc.returncode or int(job.stuck)
+            self.finish(job.task, exit_code, job.gpus, job.log_path, job.progress, job.code)
         if len(still) != len(self.jobs):
             self.jobs = still
             self.save_state()
@@ -312,6 +340,23 @@ class Worker:
             except Rejected as e:
                 print(f"结果被拒绝：{e}", flush=True)
             self.results.pop(0)
+
+    # ---------- 清理 ----------
+
+    def clean(self):
+        """每小时删一次过期的日志和检查点，不然磁盘迟早会满。正在跑的任务，以前几次的也不删，它可能正从里面的检查点接着训练。"""
+        if not self.keep_days or time.monotonic() < self.next_clean:
+            return
+        self.next_clean = time.monotonic() + 3600
+        running = {str(j.task["taskId"]) for j in self.jobs}
+        for path in self.log_dir.iterdir():
+            name = re.fullmatch(r"(\d+)-\d+(\.log|-output)", path.name)
+            if name and name[1] not in running and path.stat().st_mtime < time.time() - self.keep_days * 86400:
+                print(f"删除过期的 {path.name}", flush=True)
+                if path.is_dir():
+                    shutil.rmtree(path, ignore_errors=True)
+                else:
+                    path.unlink(missing_ok=True)
 
     # ---------- 退出和恢复 ----------
 
@@ -351,7 +396,7 @@ class Worker:
 def main():
     client = Client(os.environ.get("SERVER_URL", "http://127.0.0.1:8070").split(","), os.environ["WORKER_TOKEN"])
     worker = Worker(client, os.environ.get("GPU_IDS", "0").split(","), os.environ.get("LOG_DIR", "run/task-logs"),
-                    int(os.environ.get("CPU_SLOTS", "2")))
+                    int(os.environ.get("CPU_SLOTS", "2")), float(os.environ.get("KEEP_DAYS", "30")))
     stopping = []
     signal.signal(signal.SIGTERM, lambda *_: stopping.append(1))
     signal.signal(signal.SIGINT, lambda *_: stopping.append(1))
