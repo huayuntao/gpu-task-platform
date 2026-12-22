@@ -1,0 +1,100 @@
+{
+ "bench": {
+  "args": {
+   "platforms": 1,
+   "threads": 16,
+   "users": 200,
+   "tasks": 5000,
+   "virtual": false
+  },
+  "cpus": 5,
+  "throttled": 0.131,
+  "submit_per_s": 1116,
+  "process_per_s": 70,
+  "success_once": 5000,
+  "attempts": 5000,
+  "notices": 5000,
+  "last_notice_after_s": 0.5,
+  "latency_ms": {
+   "submit": {
+    "p50": 10.3,
+    "p95": 35.8,
+    "p99": 45.8
+   },
+   "claim": {
+    "p50": 228.5,
+    "p95": 264.8,
+    "p99": 279.5
+   },
+   "finish": {
+    "p50": 6.3,
+    "p95": 7.8,
+    "p99": 10.0
+   }
+  },
+  "gc": {
+   "pauses": 91,
+   "total_ms": 437.2,
+   "max_ms": 21.9,
+   "p99_ms": 21.9
+  },
+  "pinned": null
+ },
+ "sql_total_ms": 188951,
+ "top": [
+  {
+   "sql": "SELECT `h` . `id` , `q` . `user_id` , `h` . `gpu_need` FROM ( SELECT `d` . `user_id` , `u` . `max_gpu` , ( SELECT COALESCE ( SUM ( `r` . `gpu_need` ) , ? ) FROM `task` `r` WHERE `r` . `user_id` = `d` ",
+   "count": 5552,
+   "total_ms": 72724,
+   "mean_ms": 13.1,
+   "rows_examined": 442,
+   "lock_ms": 0.0,
+   "share": 0.385
+  },
+  {
+   "sql": "COMMIT",
+   "count": 32732,
+   "total_ms": 18987,
+   "mean_ms": 0.58,
+   "rows_examined": 0,
+   "lock_ms": 0.0,
+   "share": 0.1
+  },
+  {
+   "sql": "INSERT INTO `task` ( `user_id` , `submit_no` , `script_id` , `params` , `gpu_need` , `priority` , STATUS ) VALUES (...)",
+   "count": 5485,
+   "total_ms": 11232,
+   "mean_ms": 2.05,
+   "rows_examined": 0,
+   "lock_ms": 0.0,
+   "share": 0.059
+  },
+  {
+   "sql": "SELECT `t` . `id` , `t` . `user_id` , `t` . `submit_no` , `t` . `script_id` , `t` . `params` , `t` . `gpu_need` , `t` . `priority` , `t` . `status` , `t` . `attempt` , `t` . `worker_id` , `t` . `cance",
+   "count": 22000,
+   "total_ms": 9134,
+   "mean_ms": 0.42,
+   "rows_examined": 1,
+   "lock_ms": 0.0,
+   "share": 0.048
+  },
+  {
+   "sql": "UPDATE `task` SET STATUS = ? , `worker_id` = ? , `attempt` = `attempt` + ? , `started_at` = NOW (?) , `finished_at` = ? , `next_run_at` = ? , `cancel_requested` = ? , `prune_requested` = ? , `preempt_",
+   "count": 10719,
+   "total_ms": 8132,
+   "mean_ms": 0.76,
+   "rows_examined": 1,
+   "lock_ms": 0.17,
+   "share": 0.043
+  },
+  {
+   "sql": "UPDATE `outbox` SET `tries` = `tries` + ? , `next_try_at` = NOW (?) + INTERVAL ? SQL_TSI_SECOND WHERE `id` = ? AND `tries` = ? AND `sent_at` IS NULL",
+   "count": 5500,
+   "total_ms": 7659,
+   "mean_ms": 1.39,
+   "rows_examined": 1,
+   "lock_ms": 0.0,
+   "share": 0.041
+  }
+ ]
+}

@@ -61,6 +61,7 @@
             WHERE t.status = 'WAITING' AND t.user_id = q.user_id
               AND t.gpu_need BETWEEN #{minGpu} AND #{freeGpu} AND t.gpu_need &lt;= q.max_gpu - q.used
               AND (t.next_run_at IS NULL OR t.next_run_at &lt;= NOW(3))
+              AND (t.resume_until IS NULL OR t.resume_until &lt;= NOW(3) OR t.resume_worker_id = #{workerId})
             ORDER BY t.status, t.user_id, t.priority DESC, t.id LIMIT 1
         ) h
         ORDER BY h.priority DESC, q.used, h.id
@@ -73,8 +74,74 @@
         JOIN task t ON t.status = 'WAITING' AND t.user_id = q.user_id
         WHERE t.gpu_need BETWEEN #{minGpu} AND #{freeGpu} AND t.gpu_need &lt;= q.max_gpu - q.used
           AND (t.next_run_at IS NULL OR t.next_run_at &lt;= NOW(3))
+          AND (t.resume_until IS NULL OR t.resume_until &lt;= NOW(3) OR t.resume_worker_id = #{workerId})
         ORDER BY t.priority DESC, t.id
         LIMIT #{limit}
+    </select>
+
+    <!-- 和公平排队一样每人出一个，但只要超出限额、脚本能接着训练的。用 EXISTS 查脚本，不用 JOIN，免得 MySQL 从脚本表开始查 -->
+    <select id="borrowCandidates" resultType="com.jobprep.gputask.task.TaskMapper$Candidate">
+        SELECT h.id, q.user_id, h.gpu_need
+        FROM <include refid="waitingUsers"/>
+        JOIN LATERAL (
+            SELECT t.id, t.gpu_need, t.priority FROM task t FORCE INDEX (idx_task_claim)
+            WHERE t.status = 'WAITING' AND t.user_id = q.user_id
+              AND t.gpu_need BETWEEN 1 AND #{freeGpu} AND t.gpu_need &gt; q.max_gpu - q.used
+              AND (t.next_run_at IS NULL OR t.next_run_at &lt;= NOW(3))
+              AND (t.resume_until IS NULL OR t.resume_until &lt;= NOW(3) OR t.resume_worker_id = #{workerId})
+              AND EXISTS (SELECT 1 FROM script s WHERE s.id = t.script_id AND s.resumable)
+            ORDER BY t.status, t.user_id, t.priority DESC, t.id LIMIT 1
+        ) h
+        ORDER BY h.priority DESC, q.used, h.id
+        LIMIT #{limit}
+    </select>
+
+    <!--
+        提交人还有限额、等得够久（最高优先级不用等）、但哪台在线机器的空卡都不够的任务，要几张卡相同的只取最前的一个。被收回不久、只能等原来那台机器的不算。
+        “空卡最多的机器有几张”和“每个人占了几张”各只算一次。写成对每个任务都查一遍机器的话，2 万个任务排队时要 60 秒以上。
+    -->
+    <select id="blockedTasks" resultType="com.jobprep.gputask.task.TaskMapper$Candidate">
+        SELECT b.id, b.user_id, b.gpu_need
+        FROM (
+            SELECT t.id, q.user_id, t.gpu_need, t.priority, t.queued_at,
+                   ROW_NUMBER() OVER (PARTITION BY t.gpu_need ORDER BY t.priority DESC, t.queued_at, t.id) AS place
+            FROM <include refid="waitingUsers"/>
+            JOIN task t ON t.status = 'WAITING' AND t.user_id = q.user_id
+            WHERE t.gpu_need &lt;= q.max_gpu - q.used
+              AND t.gpu_need &gt; (
+                  SELECT COALESCE(MAX(w.gpu_total
+                      - (SELECT COALESCE(SUM(r.gpu_need), 0) FROM task r WHERE r.status = 'RUNNING' AND r.worker_id = w.id)), 0)
+                  FROM worker w WHERE w.enabled AND w.last_seen_at &gt; NOW(3) - INTERVAL 15 SECOND)
+              AND (t.queued_at &lt; NOW(3) - INTERVAL #{waitSeconds} SECOND OR t.priority = 9)
+              AND (t.next_run_at IS NULL OR t.next_run_at &lt;= NOW(3))
+              AND (t.resume_until IS NULL OR t.resume_until &lt;= NOW(3))
+        ) b
+        WHERE b.place = 1
+        ORDER BY b.priority DESC, b.queued_at, b.id
+    </select>
+
+    <!-- 提交人现在占的卡超过限额、脚本能接着训练、没在停的。超出几张由调用方按人算，不会把限额内的也收回 -->
+    <select id="borrowed" resultType="com.jobprep.gputask.task.TaskMapper$Borrowed">
+        SELECT b.id, b.attempt, b.user_id, b.gpu_need, b.worker_id, b.max_gpu, b.used
+        FROM (
+            SELECT t.id, t.attempt, t.user_id, t.gpu_need, t.worker_id, t.started_at, u.max_gpu,
+                   (SELECT SUM(r.gpu_need) FROM task r WHERE r.user_id = t.user_id AND r.status = 'RUNNING') AS used
+            FROM task t
+            JOIN app_user u ON u.id = t.user_id
+            JOIN script s ON s.id = t.script_id
+            WHERE t.status = 'RUNNING' AND s.resumable AND t.preempt_at IS NULL
+              AND t.cancel_requested = 0 AND t.prune_requested = 0
+        ) b
+        WHERE b.used &gt; b.max_gpu
+        ORDER BY b.started_at DESC, b.id DESC
+    </select>
+
+    <select id="freeGpus" resultType="com.jobprep.gputask.task.TaskMapper$Free">
+        SELECT w.id AS worker_id,
+               w.gpu_total - (SELECT COALESCE(SUM(r.gpu_need), 0) FROM task r WHERE r.status = 'RUNNING' AND r.worker_id = w.id) AS free
+        FROM worker w
+        WHERE w.enabled AND w.gpu_total &gt;= #{gpuNeed} AND w.last_seen_at &gt; NOW(3) - INTERVAL 15 SECOND
+        ORDER BY w.id
     </select>
 
     <!-- 等太久的大任务里最早的一个；提交人限额不够的不算，攒了卡它也跑不了 -->

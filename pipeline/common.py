@@ -2,9 +2,11 @@
 
 目录都在 DATA_DIR 下面：raw/名字 是原始数据，只读不写；runs/编号/第几步 是每一步的输出，下一步从这里读。
 平台通过 TASK_INPUT 告诉脚本：source 原始目录、run 编号、step 第几步、remove 上一步确认时要去掉的文件。
+标注的在 labels/编号 下面，TASK_INPUT 里是 job 编号、dataset 数据版本的位置、digest 清单的哈希、boxes 每张图的框（导出时才有）。
 """
 import base64
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -55,10 +57,26 @@ def inputs(task):
     return [f for f in files if f.name not in set(task["remove"])]
 
 
-@contextlib.contextmanager
+def dataset(task):
+    """要标注的数据版本：目录，和按顺序排好的文件名。清单和发布时不一样就停下。"""
+    folder = DATA / task["dataset"]
+    manifest = (folder / "manifest.json").read_bytes()
+    if hashlib.sha256(manifest).hexdigest() != task["digest"]:
+        raise SystemExit(f"ValueError: 数据 {task['dataset']} 的清单和发布时不一样")
+    return folder, sorted(n for n in json.loads(manifest) if n.endswith(".npy"))
+
+
+def label_dir(task, name):
+    return DATA / "labels" / str(task["job"]) / name
+
+
 def output(task):
+    return replacing(step_dir(task, task["step"]))
+
+
+@contextlib.contextmanager
+def replacing(final):
     """先写到临时目录，全部写完再换上去：中途失败不会留下半成品，重跑一次就是整个替换。"""
-    final = step_dir(task, task["step"])
     tmp = final.with_name(f"{final.name}.tmp-{os.getpid()}")
     tmp.mkdir(parents=True)
     try:

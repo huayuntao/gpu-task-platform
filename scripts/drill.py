@@ -137,6 +137,39 @@ def resume_from_checkpoint():
     return {"第 2 次执行的第一行": log.splitlines()[0], **r}
 
 
+def borrowed_gpu_taken_back():
+    """member1 限额 0，只能借空着的卡训练；member2 要用时，平台收回，member1 存好检查点让出来，之后回到这台机器接着训练。
+    最后用同样的参数不中断地再训练一次，比较清晰度。"""
+    script = next(s["id"] for s in call("member1", "/scripts")[1] if s["name"] == "超分小模型")
+    member1 = sql("SELECT id FROM app_user WHERE name = 'member1'")
+    params = {"width": 64, "depth": 8, "epochs": 100, "batch": 64}       # 大约 4 分钟，比平台决定收回的 60 秒长
+    new = lambda: call("member1", "/tasks", {"submitNo": uuid.uuid4().hex, "scriptId": script, "params": params, "gpuNeed": 1})[1]["id"]
+    log = lambda i: call("member1", f"/tasks/{i}")[1]["liveLog"] or ""
+    call("admin", f"/admin/users/{member1}/max-gpu", {"value": 0})
+    try:
+        i = new()
+        until("借到卡、训练到第 10 轮", lambda: "epoch 10/" in log(i), 300)
+        asked = time.time()
+        j = submit("member2", epochs=3)[1]["id"]
+        until("平台决定收回", lambda: sql(f"SELECT preempt_at IS NOT NULL FROM task WHERE id = {i}") == "1", 200)
+        decided = time.time()
+        until("member2 开始训练", lambda: call("member2", f"/tasks/{j}")[1]["task"]["attempt"] == 1, 200)
+        started = time.time()
+        wait("member2", j, ("SUCCESS",), 200)
+        r = summary(i, 900)
+    finally:
+        call("admin", f"/admin/users/{member1}/max-gpu", {"value": 1})
+    epochs = lambda attempt: [int(line.split()[1].split("/")[0]) for line in Path(f"run/task-logs/{i}-{attempt}.log").read_text(encoding="utf-8").splitlines()
+                              if line.startswith("epoch ")]
+    first = Path(f"run/task-logs/{i}-2.log").read_text(encoding="utf-8").splitlines()[0]
+    base = new()
+    b = summary(base, 900)
+    psnr = lambda t: json.loads(call("member1", f"/tasks/{t}")[1]["attempts"][0]["metrics"])["psnr"]
+    return {"member2 提交后几秒平台决定收回": round(decided - asked, 1), "决定收回后几秒 member2 开始": round(started - decided, 1),
+            "第 1 次训练到第几轮": max(epochs(1)), "第 2 次执行的第一行": first, "第 2 次从第几轮开始": min(epochs(2)),
+            "清晰度：被收回过": psnr(i), "清晰度：不中断": psnr(base), "对照组": b["结果"], **r}
+
+
 def training_hangs():
     """训练到一半卡住：进程还在、显卡也占着。后面的人要等多久，卡住的会不会一直重跑。"""
     i = submit("member1", mode="hang")[1]["id"]
@@ -178,10 +211,42 @@ def notice_table_broken():
             "补上了通知": ok, "通知条数": count(), "死信还剩": dead(), **r}
 
 
+def labeling_takes_the_card():
+    """member1 限额 0，借着唯一的卡训练；member2 开始标注。平台收回卡、开推理服务；没人标了以后，卡还给训练，接着跑。"""
+    member1 = sql("SELECT id FROM app_user WHERE name = 'member1'")
+    replica = lambda: sql("SELECT t.status FROM task t JOIN script s ON s.id = t.script_id WHERE s.name = '推理服务' ORDER BY t.id DESC LIMIT 1")
+    script = next(s["id"] for s in call("member1", "/scripts")[1] if s["name"] == "超分小模型")
+    source = call("member2", "/datasets")[1][0]
+    call("admin", f"/admin/users/{member1}/max-gpu", {"value": 0})
+    try:
+        i = call("member1", "/tasks", {"submitNo": uuid.uuid4().hex, "scriptId": script, "gpuNeed": 1,
+                                       "params": {"width": 64, "depth": 8, "epochs": 100, "batch": 64}})[1]["id"]
+        until("借到卡、训练到第 3 轮", lambda: "epoch 3/" in (call("member1", f"/tasks/{i}")[1]["liveLog"] or ""), 300)
+        job = call("member2", "/label/jobs", {"submitNo": uuid.uuid4().hex, "name": "演练标注", "clipSize": 20,
+                                              "dataset": f"{source['name']} v{source['version']}"})[1]["id"]
+        until("预标注做完", lambda: next(j for j in call("member2", "/label/jobs")[1] if j["id"] == job)["status"] == "LABELING")
+        begin = time.time()
+        clip = call("member2", f"/label/jobs/{job}/claim?review=false", {})[1]["clip"]
+        click = lambda: call("member2", f"/label/clips/{clip['id']}/predict", {"no": clip["fromNo"], "x": 64, "y": 64})
+        first = click()
+        freed = until("训练让出卡", lambda: call("member1", f"/tasks/{i}")[1]["task"]["status"] == "WAITING")
+        until("模型能用", lambda: click()[0] == 200)
+        usable = round(time.time() - begin, 1)
+        call("member2", f"/label/jobs/{job}/cancel", {})
+        idle = until("推理服务退掉", lambda: replica() == "CANCELLED", 400)
+        r = summary(i, 900)
+    finally:
+        call("admin", f"/admin/users/{member1}/max-gpu", {"value": 1})
+    again = Path(f"run/task-logs/{i}-2.log").read_text(encoding="utf-8").splitlines()[0]
+    return {"开始标注时点模型": first[1]["message"], "几秒后训练让出卡": freed, "几秒后模型能用": usable, "没人标后几秒退掉": idle,
+            "训练第 2 次执行的第一行": again, **r}
+
+
 DRILLS = {"1": ("执行机被强制结束", worker_killed), "2": ("两份平台中的一份被强制结束", one_platform_killed),
           "3": ("两份平台都停 35 秒", all_platforms_down), "4": ("MySQL 停 35 秒", mysql_down),
           "5": ("RabbitMQ 停机时任务失败", rabbitmq_down), "6": ("Redis 停机", redis_down), "7": ("取消正在训练的任务", cancel_running),
-          "8": ("从检查点接着训练", resume_from_checkpoint), "9": ("训练卡住不动", training_hangs), "10": ("通知处理失败", notice_table_broken)}
+          "8": ("从检查点接着训练", resume_from_checkpoint), "9": ("训练卡住不动", training_hangs), "10": ("通知处理失败", notice_table_broken),
+          "11": ("借来的卡被收回，回来接着训练", borrowed_gpu_taken_back), "12": ("训练占着卡时有人开始标注", labeling_takes_the_card)}
 
 if __name__ == "__main__":
     for k in sys.argv[1:] or DRILLS:

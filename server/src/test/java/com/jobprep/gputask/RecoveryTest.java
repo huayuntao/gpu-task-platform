@@ -43,6 +43,14 @@ class RecoveryTest extends DbTest {
     }
 
     @Test
+    void messagesNoQueueWantsAreNotCountedAsSent() {
+        jdbc.update("INSERT INTO outbox (topic, payload) VALUES ('nobody.listens', '{}')");
+        await().atMost(Duration.ofSeconds(5)).until(() -> count("outbox WHERE topic = 'nobody.listens' AND tries > 0") == 1);
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).until(() -> count("outbox WHERE topic = 'nobody.listens' AND sent_at IS NULL") == 1);
+        jdbc.update("DELETE FROM outbox WHERE topic = 'nobody.listens'");       // 不然会一直重发
+    }
+
+    @Test
     void lostWorkerGivesTheTaskBack() {
         long id = submit("n1").id();
         workers.claim(w1, 1, 0);
@@ -171,6 +179,7 @@ class RecoveryTest extends DbTest {
         assertThat(dead.resend()).isEqualTo(1);
         await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(notices(id)).hasSize(1));
         assertThat(mq.getQueueInfo(others).getMessageCount()).isZero();
+        mq.deleteQueue(others);                 // 它什么都收，留着会影响别的测试
         assertThat(dead.count()).isZero();
         assertThat(dead.resend()).isZero();
     }

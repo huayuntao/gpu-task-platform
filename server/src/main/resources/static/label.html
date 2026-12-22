@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>标注 - 标注与训练平台</title>
+<link rel="stylesheet" href="style.css">
+<script src="vendor/vue.global.prod.js"></script>
+</head>
+<body>
+<div id="app" v-cloak>
+  <section v-if="!me" class="card"><p>请先在<a href="index.html">任务页面</a>登录。</p><p class="error" role="alert">{{ error }}</p></section>
+
+  <template v-else>
+    <header><h1>标注</h1><span>{{ me.name }}</span><a href="index.html">回到任务页面</a></header>
+    <p class="error" role="alert">{{ error }}</p>
+
+    <section v-if="clip" class="card">
+      <div class="title">
+        <h2>{{ reviewing ? '审核' : '标注' }}：第 {{ clip.clip.jobId }} 次标注的第 {{ clip.clip.seq }} 段{{ clip.clip.round > 1 ? `，第 ${clip.clip.round} 轮` : '' }}</h2>
+        <span class="hint">{{ time(clip.clip.holdUntil) }} 前没有保存会被收回</span>
+      </div>
+      <p v-if="clip.clip.note && !reviewing" class="advice"><b>上次退回的原因</b> {{ clip.clip.note }}</p>
+      <div class="label">
+        <!-- 写在页面里的属性名会被浏览器变成小写，而 SVG 只认 viewBox，所以要加 .camel -->
+        <svg :view-box.camel="`0 0 ${clip.width} ${clip.height}`" role="img" :aria-label="`第 ${no} 张图`" :class="{ clickable: !reviewing, asking }" @click="click">
+          <image v-if="images[no]" :href="images[no]" :width="clip.width" :height="clip.height"/>
+          <rect v-if="model" class="model" :x="model[0]" :y="model[1]" :width="model[2] - model[0]" :height="model[3] - model[1]"/>
+          <rect v-if="box" :x="box[0]" :y="box[1]" :width="box[2] - box[0]" :height="box[3] - box[1]"/>
+        </svg>
+        <div>
+          <p>第 {{ no }} 张，这一段是 {{ clip.clip.fromNo }}～{{ clip.clip.toNo - 1 }}（方向键翻页）</p>
+          <div class="frames">
+            <button v-for="(b, i) in clip.boxes" :key="i" type="button" :class="{ on: i === at, changed: changed(i) }" :aria-current="i === at"
+                    @click="at = i">{{ clip.clip.fromNo + i }}</button>
+          </div>
+          <p><span class="key now">现在的框</span><span class="key model">模型画的框</span><span class="hint">，人改过 {{ clip.boxes.filter((b, i) => changed(i)).length }} 张</span></p>
+          <p v-if="!reviewing" class="hint">点一下图里的目标，模型会画出它的框；也可以直接填坐标。</p>
+          <fieldset v-if="!reviewing" class="corners">
+            <label v-for="(name, k) in ['左', '上', '右', '下']" :key="k">{{ name }}
+              <input type="number" :value="box?.[k]" :min="0" :max="k % 2 ? clip.height : clip.width" @change="setCorner(k, $event.target.value)">
+            </label>
+            <button type="button" @click="setBox(null)">没有目标</button>
+            <button type="button" @click="setBox(clip.modelBoxes[at])">用模型画的</button>
+          </fieldset>
+          <p v-if="reviewing" class="buttons">
+            <button class="primary" :disabled="busy" @click="finish('accept')">通过</button>
+            <button :disabled="busy" @click="reject">退回</button>
+          </p>
+          <p v-else class="buttons">
+            <button :disabled="busy || !dirty" @click="save">{{ dirty ? '保存' : '已保存' }}</button>
+            <button class="primary" :disabled="busy" @click="finish('submit')">提交审核</button>
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <form class="card submit" @submit.prevent="create">
+      <h2>新建一次标注</h2>
+      <label>数据版本 <select v-model="form.dataset" required><option v-for="d in datasets" :key="d.id" :value="`${d.name} v${d.version}`">{{ d.name }} v{{ d.version }}</option></select></label>
+      <label>标完以后叫什么 <input v-model="form.name" placeholder="夜间道路标注" maxlength="50" required></label>
+      <label>每段几张 <input type="number" v-model.number="form.clipSize" min="1" max="200" required></label>
+      <button class="primary" :disabled="busy">创建</button>
+      <p class="hint">先由模型画一遍框，然后大家来领。一个人标，另一个人审核；全部通过后自动发布成新的数据版本。</p>
+    </form>
+
+    <section v-if="jobs.length" class="card">
+      <h2>进度</h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>编号</th><th>数据</th><th>来自</th><th>进度</th><th>待标</th><th>标注中</th><th>待审核</th><th>审核中</th><th>创建人</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="j in jobs" :key="j.id">
+              <td>{{ j.id }}</td><td>{{ j.name }}</td><td>{{ j.dataset }}，{{ j.images }} 张</td><td>{{ statusText(j) }}</td>
+              <td>{{ j.waiting }}</td><td>{{ j.labeling }}</td><td>{{ j.submitted }}</td><td>{{ j.reviewing }}</td><td>{{ j.userName }}</td>
+              <td class="actions">
+                <template v-if="j.status === 'LABELING' && !clip">
+                  <button :disabled="busy" @click="claim(j.id, false)">领一段来标</button>
+                  <button :disabled="busy" @click="claim(j.id, true)">领一段来审核</button>
+                </template>
+                <button v-if="['PREPARING', 'LABELING'].includes(j.status) && (me.admin || j.userName === me.name)" @click="cancel(j.id)">取消</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </template>
+</div>
+<script src="label.js"></script>
+</body>
+</html>

@@ -40,6 +40,8 @@ def load(path, digest):
         raw = (folder / name).read_bytes()
         if hashlib.sha256(raw).hexdigest() != expected:
             raise SystemExit(f"ValueError: 数据文件 {path}/{name} 和发布时不一样，不能用来训练")
+        if not name.endswith(".npy"):
+            continue                # 标注过的数据里还有 labels.json，超分用不到
         images[name] = torch.from_numpy(np.load(folder / name, allow_pickle=False).astype(np.float32))[None] / SCALE
     return images
 

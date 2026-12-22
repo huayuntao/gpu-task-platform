@@ -15,6 +15,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jobprep.gputask.auth.Caller;
+import com.jobprep.gputask.label.LabelMapper;
+import com.jobprep.gputask.label.LabelMapper.Job;
 import com.jobprep.gputask.pipeline.DatasetMapper;
 import com.jobprep.gputask.pipeline.DatasetMapper.Dataset;
 import com.jobprep.gputask.pipeline.PipelineMapper;
@@ -72,16 +74,19 @@ public class ExperimentService {
 
     private final PipelineMapper runs;
 
+    private final LabelMapper labels;
+
     private final CodeStore codes;
 
     private final ObjectMapper om;
 
     public ExperimentService(TaskService tasks, ScriptMapper scripts, DatasetMapper datasets, PipelineMapper runs,
-            CodeStore codes, ObjectMapper om) {
+            LabelMapper labels, CodeStore codes, ObjectMapper om) {
         this.tasks = tasks;
         this.scripts = scripts;
         this.datasets = datasets;
         this.runs = runs;
+        this.labels = labels;
         this.codes = codes;
         this.om = om;
     }
@@ -127,6 +132,14 @@ public class ExperimentService {
     }
 
     private Data load(String param, Dataset version) {
+        if (version.labelJobId() != null) {         // 标注得到的：先是原来那个版本的每一步，最后加上标注
+            Data from = load(param, datasets.find(version.parentId()));
+            Job job = labels.job(version.labelJobId());
+            List<Step> steps = new ArrayList<>(from.steps());
+            steps.add(new Step("标注", om.createObjectNode().put("标注编号", job.id()).put("图", job.images()).put("每段", job.clipSize())
+                    .put("预标注", job.model()), null, null, null));
+            return new Data(param, version, from.source(), steps);
+        }
         Run run = runs.find(version.runId());
         JsonNode steps = parse(run.steps());
         JsonNode decisions = parse(run.decisions());

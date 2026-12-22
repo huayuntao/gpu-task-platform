@@ -13,6 +13,7 @@ import com.jobprep.gputask.event.DeadLetters;
 import com.jobprep.gputask.event.MqConfig;
 import com.jobprep.gputask.script.Script;
 import com.jobprep.gputask.script.ScriptMapper;
+import com.jobprep.gputask.worker.WorkerBoard;
 import com.jobprep.gputask.worker.WorkerMapper;
 import org.springframework.amqp.core.AmqpAdmin;
 import org.springframework.amqp.core.QueueInformation;
@@ -45,14 +46,17 @@ public class AdminController {
 
     private final ObjectMapper om;
 
+    private final WorkerBoard board;
+
     public AdminController(OpsMapper ops, ScriptMapper scripts, WorkerMapper workers, AmqpAdmin mq,
-            DeadLetters dead, ObjectMapper om) {
+            DeadLetters dead, ObjectMapper om, WorkerBoard board) {
         this.ops = ops;
         this.scripts = scripts;
         this.workers = workers;
         this.mq = mq;
         this.dead = dead;
         this.om = om;
+        this.board = board;
     }
 
     record MaxGpu(int value) {
@@ -119,6 +123,7 @@ public class AdminController {
                 .orElseThrow(() -> ApiException.notFound("执行机不存在"));
         ops.setWorkerEnabled(id, req.value());
         ops.logChange(admin.name(), "执行机 " + w.name(), w.enabled() ? "启用" : "停用", req.value() ? "启用" : "停用");
+        board.changed();
     }
 
     @Transactional

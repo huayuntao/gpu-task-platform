@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>显卡任务平台</title>
+<title>标注与训练平台</title>
 <link rel="stylesheet" href="style.css">
 <script src="vendor/vue.global.prod.js"></script>
 </head>
 <body>
 <div id="app" v-cloak>
   <form v-if="!me" class="card login" @submit.prevent="login">
-    <h1>显卡任务平台</h1>
+    <h1>标注与训练平台</h1>
     <label>登录令牌 <input v-model="token" type="password" autocomplete="off" required></label>
     <button class="primary">登录</button>
     <p class="error" role="alert">{{ error }}</p>
@@ -18,8 +18,9 @@
 
   <template v-else>
     <header>
-      <h1>显卡任务平台</h1>
+      <h1>标注与训练平台</h1>
       <span>{{ me.name }}{{ me.admin ? '（管理员）' : '' }}，最多同时用 {{ me.maxGpu }} 张卡</span>
+      <a href="label.html">标注</a>
       <button @click="logout">退出</button>
     </header>
 
@@ -57,7 +58,8 @@
         <input v-else type="number" v-model.number="form.params[name]" :min="def.min" :max="def.max"
                :step="def.type === 'int' ? 1 : 'any'" required>
       </label>
-      <label>显卡数 <input type="number" v-model.number="form.gpuNeed" min="1" :max="me.maxGpu" required></label>
+      <label>显卡数 <input type="number" v-model.number="form.gpuNeed" min="1" :max="script?.resumable ? 8 : me.maxGpu" required></label>
+      <p v-if="script?.resumable" class="hint">这个脚本能接着训练：超出限额的部分可以借别人空着的卡，别人要用时会收回，存好检查点后重新排队，回来接着训练。</p>
       <template v-if="mode === 'search'">
         <h3>搜索范围（不填就固定用基准值）</h3>
         <label v-for="(def, name) in defs" v-show="def.type !== 'dataset'" :key="name">{{ name }}
@@ -225,7 +227,7 @@
       <p v-if="!detail.attempts.length" class="hint">还没有开始执行。</p>
       <div v-for="a in detail.attempts" :key="a.attempt">
         <h3>第 {{ a.attempt }} 次，{{ a.workerName }}，{{ attemptText(a) }}</h3>
-        <p v-if="a.advice" class="advice"><b>{{ a.analyzedBy === 'LLM' ? '大模型判断（仅供参考）' : '失败原因' }}</b> {{ a.advice }}</p>
+        <p v-if="a.advice" class="advice"><b>{{ a.failReason === 'PREEMPTED' ? '被收回' : a.analyzedBy === 'LLM' ? '大模型判断（仅供参考）' : '失败原因' }}</b> {{ a.advice }}</p>
         <p v-if="a.metrics">指标：<code>{{ a.metrics }}</code></p>
         <p v-if="a.codeHash" class="hint">代码版本 {{ a.codeHash.slice(0, 8) }}，命令 <code>{{ JSON.parse(a.command).join(' ') }}</code></p>
         <pre v-if="!a.endedAt">{{ detail.liveLog || '（还没有日志，几秒后刷新）' }}</pre>
@@ -299,7 +301,7 @@
         <table>
           <thead><tr><th>版本</th><th>数量</th><th>位置</th><th>制作方法</th><th>提交人</th><th>发布时间</th></tr></thead>
           <tbody><tr v-for="d in datasets" :key="d.id">
-            <td>{{ d.name }} v{{ d.version }}</td><td>{{ counts(d) }}</td><td>{{ d.path }}</td><td>数据处理 {{ d.runId }}</td><td>{{ d.userName }}</td><td>{{ time(d.createdAt) }}</td>
+            <td>{{ d.name }} v{{ d.version }}</td><td>{{ counts(d) }}</td><td>{{ d.path }}</td><td>{{ d.labelJobId ? `标注 ${d.labelJobId}` : `数据处理 ${d.runId}` }}</td><td>{{ d.userName }}</td><td>{{ time(d.createdAt) }}</td>
           </tr></tbody>
         </table>
       </div>

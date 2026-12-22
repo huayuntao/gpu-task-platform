@@ -99,5 +99,59 @@ class PipelineTest(unittest.TestCase):
         self.assertLess(result[2.0]["edges_kept"], 0.5)                     # 强度太大，边缘没了
 
 
+
+class LabelTest(unittest.TestCase):
+    """预标注和导出。用三张自己画的图：两张有发热的目标，一张没有。"""
+
+    def setUp(self):
+        self.data = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.data)
+        folder = self.data / "runs/1/6"
+        folder.mkdir(parents=True)
+        noise = np.random.default_rng(0)
+        self.truth = {"a.npy": [20, 30, 50, 60], "b.npy": [90, 10, 110, 40], "c.npy": None}
+        for name, box in self.truth.items():
+            img = 6000 + noise.normal(size=(128, 160)) * 20
+            if box:
+                img[box[1]:box[3], box[0]:box[2]] += 900
+            np.save(folder / name, img.astype(np.uint16))
+        hashes = {n: hashlib.sha256((folder / n).read_bytes()).hexdigest() for n in self.truth}
+        (folder / "manifest.json").write_text(json.dumps(hashes))
+        self.task = {"job": 7, "dataset": "runs/1/6", "digest": hashlib.sha256((folder / "manifest.json").read_bytes()).hexdigest()}
+
+    def run_script(self, script, ok=True, **more):
+        out = Path(tempfile.mkdtemp(dir=self.data))
+        (out / "in.json").write_text(json.dumps({**self.task, **more}), encoding="utf-8")
+        r = subprocess.run([sys.executable, HERE / script], capture_output=True, text=True, env={
+            **os.environ, "DATA_DIR": str(self.data), "TASK_INPUT": str(out / "in.json"), "TASK_OUTPUT_DIR": str(out)})
+        self.assertEqual(r.returncode == 0, ok, r.stderr)
+        return json.loads((out / "report.json").read_text(encoding="utf-8")) if ok else r.stderr
+
+    def test_prelabel_then_export(self):
+        pre = self.run_script("prelabel.py")
+        self.assertEqual((pre["width"], pre["height"]), (160, 128))
+        for box, truth in zip(pre["boxes"], self.truth.values()):
+            if truth is None:
+                continue
+            self.assertLessEqual(max(abs(p - q) for p, q in zip(box, truth)), 4, (box, truth))
+        self.assertEqual(sorted(p.name for p in (self.data / "labels/7/preview").iterdir()), ["000000.jpg", "000001.jpg", "000002.jpg"])
+
+        boxes = list(self.truth.values())
+        done = self.run_script("export_labels.py", boxes=boxes)
+        out = self.data / "labels/7/data"
+        self.assertEqual(done["counts"], {"total": 3, "有目标": 2})
+        self.assertEqual(json.loads((out / "labels.json").read_text()), self.truth)
+        manifest = (out / "manifest.json").read_bytes()
+        self.assertEqual(done["digest"], hashlib.sha256(manifest).hexdigest())
+        for name, digest in json.loads(manifest).items():
+            self.assertEqual(hashlib.sha256((out / name).read_bytes()).hexdigest(), digest)
+        self.assertEqual(self.run_script("export_labels.py", boxes=boxes)["digest"], done["digest"])        # 重跑结果一样
+        self.assertIn("个框", self.run_script("export_labels.py", ok=False, boxes=boxes[:2]))
+
+    def test_changed_data_is_refused(self):
+        (self.data / "runs/1/6/manifest.json").write_text("{}")
+        self.assertIn("和发布时不一样", self.run_script("prelabel.py", ok=False))
+
+
 if __name__ == "__main__":
     unittest.main()

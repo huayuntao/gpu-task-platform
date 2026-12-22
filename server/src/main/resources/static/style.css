@@ -33,6 +33,7 @@ button.primary { background: #1f5fa8; border-color: #1f5fa8; color: #fff; }
 table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
 th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e8ebef; white-space: nowrap; }
 th { color: #52606d; font-weight: normal; }
+.buttons button { margin-right: 8px; }
 .actions button { margin-right: 6px; padding: 2px 10px; }
 .empty { text-align: center; color: #66727f; }
 .status.SUCCESS, .ok { color: #1a7f45; }
@@ -78,3 +79,19 @@ td > a + button { margin-left: 8px; }
 .metrics td:nth-child(n + 2) { font-variant-numeric: tabular-nums; }
 .diff .add { background: #1f4a2c; }
 .diff .del { background: #5c2a2a; }
+.label { margin-top: 12px; display: grid; grid-template-columns: minmax(280px, 560px) minmax(260px, 1fr); gap: 20px; align-items: start; }
+.label svg { width: 100%; height: auto; background: #1f2933; image-rendering: pixelated; }
+.label .clickable { cursor: crosshair; }
+.label .asking { cursor: progress; }
+.label rect { fill: none; stroke: #ff9a3c; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.label rect.model { stroke: #7cc4ff; stroke-dasharray: 4 3; }
+.frames { display: flex; flex-wrap: wrap; gap: 4px; max-height: 180px; overflow: auto; }
+.frames button { padding: 2px 8px; }
+.frames .on { background: #1f5fa8; color: #fff; }
+.frames .changed { border-color: #c8641a; border-width: 2px; }
+.key.now { margin-left: 0; }
+.key.now::before { border-color: #ff9a3c; }
+.key.model::before { border-top: 2px dashed #3d8fd1; }
+.corners { border: 0; padding: 0; margin: 12px 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.corners input { width: 80px; }
+@media (max-width: 720px) { .label { grid-template-columns: 1fr; } }

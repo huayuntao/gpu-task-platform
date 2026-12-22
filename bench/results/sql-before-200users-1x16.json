@@ -1,0 +1,100 @@
+{
+ "bench": {
+  "args": {
+   "platforms": 1,
+   "threads": 16,
+   "users": 200,
+   "tasks": 5000,
+   "virtual": false
+  },
+  "cpus": 5,
+  "throttled": 1.0,
+  "submit_per_s": 1186,
+  "process_per_s": 55,
+  "success_once": 5000,
+  "attempts": 5000,
+  "notices": 5000,
+  "last_notice_after_s": 1.3,
+  "latency_ms": {
+   "submit": {
+    "p50": 10.2,
+    "p95": 32.5,
+    "p99": 38.6
+   },
+   "claim": {
+    "p50": 167.7,
+    "p95": 591.5,
+    "p99": 702.3
+   },
+   "finish": {
+    "p50": 7.5,
+    "p95": 72.7,
+    "p99": 83.7
+   }
+  },
+  "gc": {
+   "pauses": 262,
+   "total_ms": 1837.0,
+   "max_ms": 70.0,
+   "p99_ms": 68.1
+  },
+  "pinned": null
+ },
+ "sql_total_ms": 1121800,
+ "top": [
+  {
+   "sql": "SELECT `h` . `id` , `q` . `user_id` , `h` . `gpu_need` FROM ( SELECT `d` . `user_id` , `u` . `max_gpu` , ( SELECT COALESCE ( SUM ( `r` . `gpu_need` ) , ? ) FROM `task` `r` WHERE `r` . `user_id` = `d` ",
+   "count": 8437,
+   "total_ms": 644843,
+   "mean_ms": 76.43,
+   "rows_examined": 559,
+   "lock_ms": 0.0,
+   "share": 0.575
+  },
+  {
+   "sql": "SELECT `h` . `id` , `q` . `user_id` , `h` . `gpu_need` FROM ( SELECT `d` . `user_id` , `u` . `max_gpu` , ( SELECT COALESCE ( SUM ( `r` . `gpu_need` ) , ? ) FROM `task` `r` WHERE `r` . `user_id` = `d` ",
+   "count": 1264,
+   "total_ms": 124827,
+   "mean_ms": 98.76,
+   "rows_examined": 365,
+   "lock_ms": 0.01,
+   "share": 0.111
+  },
+  {
+   "sql": "UPDATE `task` SET STATUS = ? , `worker_id` = ? , `attempt` = `attempt` + ? , `started_at` = NOW (?) , `finished_at` = ? , `next_run_at` = ? , `cancel_requested` = ? , `prune_requested` = ? , `preempt_",
+   "count": 43916,
+   "total_ms": 61378,
+   "mean_ms": 1.4,
+   "rows_examined": 1,
+   "lock_ms": 0.55,
+   "share": 0.055
+  },
+  {
+   "sql": "COMMIT",
+   "count": 87036,
+   "total_ms": 54259,
+   "mean_ms": 0.62,
+   "rows_examined": 0,
+   "lock_ms": 0.0,
+   "share": 0.048
+  },
+  {
+   "sql": "SELECT `max_gpu` FROM `app_user` WHERE `id` = ? FOR UPDATE",
+   "count": 15664,
+   "total_ms": 39456,
+   "mean_ms": 2.52,
+   "rows_examined": 1,
+   "lock_ms": 2.28,
+   "share": 0.035
+  },
+  {
+   "sql": "SELECT COALESCE ( SUM ( `gpu_need` ) , ? ) FROM `task` WHERE `user_id` = ? AND STATUS = ?",
+   "count": 43914,
+   "total_ms": 32797,
+   "mean_ms": 0.75,
+   "rows_examined": 0,
+   "lock_ms": 0.0,
+   "share": 0.029
+  }
+ ]
+}

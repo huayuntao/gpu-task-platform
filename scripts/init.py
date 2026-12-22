@@ -2,6 +2,7 @@
 python scripts/init.py scripts：按下面的 SCRIPTS 更新 run/seed.json 里的脚本，重启平台后生效；已有脚本的命令不动。
 
 TASK_PYTHON：跑训练用的 Python，它的 PyTorch 要支持这台机器的显卡。默认用当前的 Python。
+SAM2：SAM2.1 模型的目录，不填就用 Hugging Face 上的名字。
 """
 import json
 import os
@@ -38,6 +39,7 @@ SCRIPTS = [{
     },
     "metrics": {"psnr": "max", "params_k": "min", "ms_per_image": "min"},
     "estimate": [PYTHON, str(ROOT / "demo" / "sr_cost.py"), "--width", "{width}", "--depth", "{depth}"],
+    "resumable": True,      # 每轮存检查点，被收回后能接着训练，所以可以借别人空着的卡
 }]
 SCRIPTS.append({
     "name": "红外超分",
@@ -57,7 +59,7 @@ SCRIPTS.append({
     "metrics": {"psnr": "max", "params_k": "min"},
     "estimate": [PYTHON, str(ROOT / "demo" / "sr_cost.py"), "--width", "{width}", "--depth", "{depth}"],
 })
-# 数据处理：每一步一个脚本，都不用显卡
+# 数据处理和标注：每一步一个脚本，都不用显卡
 SCRIPTS += [{
     "name": name, "description": description, "gpu": False, "params": params, "metrics": {},
     "command": [PYTHON, str(ROOT / "pipeline" / file), *(x for p in params for x in (f"--{p}", f"{{{p}}}"))],
@@ -69,7 +71,17 @@ SCRIPTS += [{
                                                "strength": {"type": "float", "min": 0, "max": 5, "default": 0.4}}),
     ("抽查", "sample.py", "每个距离抽几个，对比降噪前后", {"samples": {"type": "int", "min": 1, "max": 20, "default": 4}}),
     ("发布", "publish.py", "复制定稿，写文件清单", {}),
+    ("预标注", "prelabel.py", "标注之前先由程序画一遍框", {}),
+    ("导出标注", "export_labels.py", "全部审核通过后，和图放在一起发布成新版本", {}),
 )]
+SCRIPTS.append({
+    "name": "推理服务",
+    "description": "标注时点一下目标，由模型画框。平台按忙闲自己开和关，不能手动提交。",
+    "command": [PYTHON, str(ROOT / "predict" / "serve.py"), "--model", os.environ.get("SAM2", "facebook/sam2.1-hiera-tiny"), "--port", "{port}"],
+    "params": {"port": {"type": "int", "min": 1024, "max": 65535}},
+    "idleLimitS": 180,      # 它每分钟输出一次
+    "hidden": True,
+})
 PIPELINES = [{"name": "红外多帧数据", "steps": [{"script": "检查", "confirm": True}, {"script": "裁剪"}, {"script": "判断运动", "confirm": True},
                                           {"script": "多帧降噪"}, {"script": "抽查", "confirm": True}, {"script": "发布"}]}]
 

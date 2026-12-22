@@ -21,6 +21,9 @@ spring:
   rabbitmq:
     addresses: ${MQ_URL:amqp://127.0.0.1:5672}
     publisher-confirm-type: correlated
+    publisher-returns: true       # 没有队列接收的消息退回来，见 OutboxRelay
+    template:
+      mandatory: true
     listener:
       simple:
         prefetch: 10
@@ -34,24 +37,54 @@ spring:
   task:
     scheduling:
       pool:
-        size: 5              # 收租约、发消息、采样、推荐参数互不耽误
+        size: 6              # 收租约、发消息、采样、推荐参数、推理服务加减互不耽误
+
+management:                  # 监控指标在 /actuator/prometheus，没有登录，靠只监听本机来保护
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  metrics:
+    distribution:
+      percentiles-histogram:
+        predict: true        # 分桶计数，多份平台的才能加起来算 P95；直接存 P95 的话没法合并
 
 mybatis:
   mapper-locations: classpath:mapper/*.xml
   configuration:
     map-underscore-to-camel-case: true
 
+logging:
+  pattern:
+    level: "%5p %X{task:-}"     # 处理消息时带上任务编号，见 FailureAnalyzer
+
 gputask:
   seed-file: ${SEED_FILE:}   # 用户、执行机、脚本的初始数据，含令牌，不进仓库
+  data-dir: ${DATA_DIR:run/data}     # 标注的图从这里读，要和执行机看到的是同一个目录
   lease-seconds: ${LEASE_SECONDS:30}
   max-auto-retries: 3
   reserve-after-seconds: ${RESERVE_AFTER_SECONDS:0}
   submit-per-minute: ${SUBMIT_PER_MINUTE:30}
   scheduler: ${SCHEDULER:fair}
   reap-interval-ms: 5000
+  # 借空卡：超出限额的人先用别人空着的卡（只限能接着训练的脚本），限额内的人等了 preempt-after-seconds 还没卡就收回
+  borrow: ${BORROW:true}
+  preempt-after-seconds: ${PREEMPT_AFTER_SECONDS:60}
+  preempt-grace-seconds: ${PREEMPT_GRACE_SECONDS:60}
+  resume-wait-seconds: ${RESUME_WAIT_SECONDS:300}
+  preempt-interval-ms: ${PREEMPT_INTERVAL_MS:5000}
+  label-claim: ${LABEL_CLAIM:skip-locked}   # 标注怎么领：skip-locked 跳过别人锁住的 / update 选中再抢（只用来对比）
   relay-interval-ms: 500
   search-interval-ms: 2000
   suggest-command: ${SUGGEST_COMMAND:python3,search/suggest.py}   # 要用装了 Optuna 的 Python
+  predict:                   # 标注时点一下目标，由模型画框。每个参数的来历见 PredictSettings
+    urls: ${PREDICT_URLS:}
+    ahead: ${PREDICT_AHEAD:3}
+    cache: ${PREDICT_CACHE:300}
+    max-batch: ${PREDICT_BATCH:16}
+    max-images: ${PREDICT_MAX_IMAGES:8}
+    max-replicas: ${PREDICT_REPLICAS:0}   # 大于 0 时推理服务由平台自己开：有人在标就开一份，忙了再加，闲了退掉
+    scale-interval-ms: 5000
   llm:                       # 不填密钥就不用大模型，规则认不出的标为“未知”
     api-key: ${TASK_LLM_KEY:}
     base-url: ${TASK_LLM_URL:https://api.deepseek.com}

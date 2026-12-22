@@ -50,6 +50,11 @@ public class LlmAdvisor {
         this.http = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
     }
 
+    /** 填了密钥才用大模型。 */
+    public boolean enabled() {
+        return !apiKey.isBlank();
+    }
+
     public Diagnosis ask(Integer exitCode, String logTail) {
         if (apiKey.isBlank()) {
             return unknown();

@@ -7,6 +7,7 @@ import java.util.Set;
 import com.jobprep.gputask.auth.Caller;
 import com.jobprep.gputask.batch.BatchMapper;
 import com.jobprep.gputask.common.ApiException;
+import com.jobprep.gputask.common.TaskSettings;
 import com.jobprep.gputask.script.Script;
 import com.jobprep.gputask.script.ScriptMapper;
 import com.jobprep.gputask.script.ScriptParams;
@@ -20,7 +21,8 @@ public class TaskService {
 
     private static final int PAGE_SIZE = 20;
 
-    private static final int MAX_PRIORITY = 9;
+    /** 最高优先级：排在最前，而且不用等就收回借出去的卡。推理服务用它。 */
+    public static final int MAX_PRIORITY = 9;
 
     private static final Set<String> STATUSES =
             Set.of(Task.WAITING, Task.RUNNING, Task.SUCCESS, Task.FAILED, Task.CANCELLED, Task.SKIPPED, Task.PRUNED);
@@ -39,8 +41,11 @@ public class TaskService {
 
     private final BatchMapper batches;
 
+    private final TaskSettings settings;
+
     public TaskService(TaskMapper tasks, AttemptMapper attempts, ScriptMapper scripts, ScriptParams scriptParams,
-            SubmitLimiter limiter, LiveLog liveLog, BatchMapper batches) {
+            SubmitLimiter limiter, LiveLog liveLog, BatchMapper batches, TaskSettings settings) {
+        this.settings = settings;
         this.tasks = tasks;
         this.attempts = attempts;
         this.scripts = scripts;
@@ -94,8 +99,12 @@ public class TaskService {
         if (script == null) {
             throw ApiException.badRequest("脚本不存在或已停用");
         }
-        if (gpuNeed < 1 || gpuNeed > caller.maxGpu()) {
-            throw ApiException.badRequest("你最多能用 " + caller.maxGpu() + " 张卡，至少要 1 张");
+        // 能接着训练的脚本，超出限额的部分可以借别人空着的卡，最多到最大的那台机器；其他脚本不能超出限额
+        boolean borrow = settings.borrow() && Boolean.TRUE.equals(script.resumable());
+        int most = borrow ? Math.max(caller.maxGpu(), tasks.biggestWorker()) : caller.maxGpu();
+        if (gpuNeed < 1 || gpuNeed > most) {
+            throw ApiException.badRequest(borrow ? "最多 " + most + " 张卡（最大的那台执行机），至少要 1 张"
+                    : "你最多能用 " + caller.maxGpu() + " 张卡，至少要 1 张");
         }
         return script;
     }

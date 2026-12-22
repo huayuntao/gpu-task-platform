@@ -44,6 +44,7 @@ jobs:
           python -m unittest discover -s worker/tests
           python -m unittest discover -s search/tests
           python -m unittest discover -s pipeline/tests
+          python -m unittest discover -s predict/tests
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

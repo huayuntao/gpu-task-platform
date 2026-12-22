@@ -1,0 +1,29 @@
+找候选任务的查询，数据库空闲时单独跑（5,000 个任务、200 个用户在排队）
+
+5000	200
+-> Limit: 10 row(s)  (actual time=14.9..14.9 rows=10 loops=1)
+    -> Sort: h.priority DESC, q.used, h.id, limit input to 10 row(s) per chunk  (actual time=14.9..14.9 rows=10 loops=1)
+        -> Stream results  (cost=640 rows=33.6) (actual time=7.91..14.7 rows=200 loops=1)
+            -> Nested loop inner join  (cost=640 rows=33.6) (actual time=7.91..14.6 rows=200 loops=1)
+                -> Invalidate materialized tables (row from q)  (cost=121 rows=201) (actual time=7.83..7.91 rows=200 loops=1)
+                    -> Table scan on q  (cost=116..121 rows=201) (actual time=7.83..7.89 rows=200 loops=1)
+                        -> Materialize  (cost=116..116 rows=201) (actual time=7.83..7.83 rows=200 loops=1)
+                            -> Nested loop inner join  (cost=95.5 rows=201) (actual time=4.77..5.45 rows=200 loops=1)
+                                -> Filter: (d.user_id is not null)  (cost=90.1..25.1 rows=201) (actual time=4.76..4.85 rows=200 loops=1)
+                                    -> Table scan on d  (cost=90.4..95.4 rows=201) (actual time=4.76..4.81 rows=200 loops=1)
+                                        -> Materialize  (cost=90.4..90.4 rows=201) (actual time=4.75..4.75 rows=200 loops=1)
+                                            -> Filter: (task.`status` = 'WAITING')  (cost=70.3 rows=201) (actual time=0.0781..4.68 rows=200 loops=1)
+                                                -> Covering index skip scan for deduplication on task using idx_task_user_status  (cost=70.3 rows=201) (actual time=0.075..4.59 rows=200 loops=1)
+                                -> Single-row index lookup on u using PRIMARY (id=d.user_id)  (cost=0.25 rows=1) (actual time=0.00261..0.00266 rows=1 loops=200)
+                            -> Select #3 (subquery in projection; dependent)
+                                -> Aggregate: sum(r.gpu_need)  (cost=0.27 rows=1) (actual time=0.00908..0.00915 rows=1 loops=200)
+                                    -> Filter: (r.user_id = d.user_id)  (cost=0.26 rows=0.1) (actual time=0.0087..0.0087 rows=0 loops=200)
+                                        -> Index lookup on r using idx_task_lease (status='RUNNING')  (cost=0.26 rows=1) (actual time=0.00845..0.00845 rows=0 loops=200)
+                -> Table scan on h  (cost=8.67..8.67 rows=0.167) (actual time=0.0326..0.0328 rows=1 loops=200)
+                    -> Materialize (invalidate on row from q)  (cost=6.17..6.17 rows=0.167) (actual time=0.0322..0.0322 rows=1 loops=200)
+                        -> Limit: 1 row(s)  (cost=6.16 rows=0.167) (actual time=0.0308..0.0309 rows=1 loops=200)
+                            -> Filter: ((t.gpu_need between 1 and 8) and (t.gpu_need <= (q.max_gpu - q.used)) and ((t.next_run_at is null) or (t.next_run_at <= <cache>(now(3)))) and ((t.resume_until is null) or
+                                -> Index lookup on t using idx_task_claim (status='WAITING', user_id=q.user_id)  (cost=6.16 rows=24.6) (actual time=0.0295..0.0295 rows=1 loops=200)
+
+单独跑 15 次，中位数 7.3 ms，最快 7.1，最慢 13.3
+单独跑 15 次，中位数 7.2 ms，最快 7.0，最慢 8.2

@@ -75,10 +75,15 @@ public class LeaseReaper {
     /** 部署多份平台时，两边可能同时收回同一个任务；UPDATE 带着条件，只有一边能成功。 */
     public void reclaim(Expired e) {
         tx.executeWithoutResult(s -> {
-            if (tasks.reclaim(e.id(), e.attempt(), settings.maxAutoRetries()) == 0) {
+            boolean preempting = tasks.beingPreempted(e.id());
+            if (tasks.reclaim(e.id(), e.attempt(), settings.maxAutoRetries(), settings.resumeWaitSeconds()) == 0) {
                 return;
             }
             attempts.lost(e.id(), e.attempt());
+            if (preempting) {
+                attempts.saveReason(e.id(), e.attempt(), WorkerService.PREEMPTED,
+                        "借用的卡要收回，执行机没有按时交结果，平台停止续租、等租约到期后收回", "SYSTEM");
+            }
             String status = tasks.findById(e.id()).status();
             log.warn("任务 {} 第 {} 次执行的租约过期，执行机失去联系，状态改为 {}", e.id(), e.attempt(), status);
             if (status.equals(Task.FAILED)) {

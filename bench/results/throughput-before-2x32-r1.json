@@ -1,0 +1,41 @@
+{
+ "args": {
+  "platforms": 2,
+  "threads": 32,
+  "users": 20,
+  "tasks": 5000,
+  "virtual": false
+ },
+ "cpus": 5,
+ "throttled": 0.997,
+ "submit_per_s": 981,
+ "process_per_s": 84,
+ "success_once": 5000,
+ "attempts": 5000,
+ "notices": 5000,
+ "last_notice_after_s": 2.8,
+ "latency_ms": {
+  "submit": {
+   "p50": 28.5,
+   "p95": 61.6,
+   "p99": 78.5
+  },
+  "claim": {
+   "p50": 113.7,
+   "p95": 723.5,
+   "p99": 980.1
+  },
+  "finish": {
+   "p50": 14.9,
+   "p95": 103.8,
+   "p99": 194.2
+  }
+ },
+ "gc": {
+  "pauses": 267,
+  "total_ms": 3534.4,
+  "max_ms": 89.7,
+  "p99_ms": 83.4
+ },
+ "pinned": null
+}

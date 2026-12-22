@@ -1,0 +1,67 @@
+{
+ "args": {
+  "vc": "11cb48",
+  "week": 8,
+  "machines": 4,
+  "policy": "fair",
+  "limit": null,
+  "reserve": null,
+  "borrow": false,
+  "preempt_after": 1800,
+  "checkpoint": 1800,
+  "restart": 300,
+  "renew": 0.1,
+  "speed": 2000
+ },
+ "users": 25,
+ "gpus": 32,
+ "cpus": 3,
+ "throttled": 0.0,
+ "wait_hours": {
+  "all": {
+   "n": 1509,
+   "mean": 0.66,
+   "p50": 0.01,
+   "p90": 0.77,
+   "max": 81.11
+  },
+  "top_user": {
+   "n": 987,
+   "mean": 0.11,
+   "p50": 0.01,
+   "p90": 0.23,
+   "max": 2.83
+  },
+  "others": {
+   "n": 522,
+   "mean": 1.71,
+   "p50": 0.02,
+   "p90": 3.15,
+   "max": 81.11
+  },
+  "gpu8": {
+   "n": 1,
+   "mean": 81.11,
+   "p50": 81.11,
+   "p90": 81.11,
+   "max": 81.11
+  },
+  "gpu1": {
+   "n": 1328,
+   "mean": 0.15,
+   "p50": 0.01,
+   "p90": 0.37,
+   "max": 6.86
+  }
+ },
+ "users_waiting_over_1h_median": 5,
+ "utilization_in_week": 0.631,
+ "preempted": {
+  "times": 0,
+  "tasks": 0,
+  "lost_gpu_hours": 0.0,
+  "borrowed_gpu_hours": 0.0,
+  "gpu_hours": 4436.1
+ },
+ "finish_day": 10.37
+}

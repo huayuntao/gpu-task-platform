@@ -7,6 +7,7 @@ import com.jobprep.gputask.auth.Caller;
 import com.jobprep.gputask.notice.NoticeMapper;
 import com.jobprep.gputask.script.Script;
 import com.jobprep.gputask.script.ScriptMapper;
+import com.jobprep.gputask.worker.WorkerBoard;
 import com.jobprep.gputask.worker.WorkerMapper;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -26,11 +27,11 @@ public class TaskController {
 
     private final ScriptMapper scripts;
 
-    private final WorkerMapper workers;
+    private final WorkerBoard workers;
 
     private final NoticeMapper notices;
 
-    public TaskController(TaskService tasks, ScriptMapper scripts, WorkerMapper workers, NoticeMapper notices) {
+    public TaskController(TaskService tasks, ScriptMapper scripts, WorkerBoard workers, NoticeMapper notices) {
         this.tasks = tasks;
         this.scripts = scripts;
         this.workers = workers;

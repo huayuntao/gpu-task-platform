@@ -8,6 +8,9 @@
   CPU_SLOTS     同时最多跑几个不用显卡的任务，默认 2
   KEEP_DAYS     日志和检查点留几天，默认 30，0 表示一直留着
 任务的其他环境变量（比如数据目录 DATA_DIR）会原样传给脚本。
+
+借来的卡被收回时，脚本会收到 SIGTERM，有平台给的几十秒存检查点；存好后要以非 0 退出（不处理信号就是这样），
+以 0 退出会被当成已经跑完。下一次在这台机器上执行时，TASK_PREV_OUTPUT_DIR 指向上次的输出目录。
 """
 import json
 import os
@@ -29,6 +32,10 @@ METRICS_BYTES = 16 * 1024
 MAX_STEPS = 200             # 一次续租最多上报多少轮指标
 REPORT_BYTES = 2_000_000
 CODE_BYTES = 500_000
+
+
+# 平台在续租的回答里要求停下的几种情况。STOP 时任务已经不归这台机器，结果不用交
+STOP_REASONS = {"CANCEL": "用户取消或提前停止", "PREEMPT": "借用的卡要还，请任务存好检查点后退出", "STOP": "平台已收回"}
 
 
 class Rejected(Exception):
@@ -196,8 +203,9 @@ class Job:
             self.size, self.changed_at = size, time.monotonic()
         return time.monotonic() - self.changed_at
 
-    def stop(self):
-        self.kill_at = time.monotonic() + KILL_AFTER_SECONDS
+    def stop(self, grace=None):
+        """先发 SIGTERM，grace 秒后还没退出就强制结束。收回借用的卡时，平台会给更长的时间存检查点。"""
+        self.kill_at = time.monotonic() + (grace or KILL_AFTER_SECONDS)
         signal_group(self.proc.pid, signal.SIGTERM)
 
 
@@ -288,10 +296,10 @@ class Worker:
             answer = answers.get(job.key, {})
             job.progress.saved(answer.get("savedStep"))
             action = answer.get("action")
-            if action in ("CANCEL", "STOP") and job.kill_at is None:
-                print(f"停止 任务 {job.key}：{'用户取消或提前停止' if action == 'CANCEL' else '平台已收回'}", flush=True)
+            if action in STOP_REASONS and job.kill_at is None:
+                print(f"停止 任务 {job.key}：{STOP_REASONS[action]}", flush=True)
                 job.discard = action == "STOP"
-                job.stop()
+                job.stop(answer.get("graceSeconds") if action == "PREEMPT" else None)
 
     def collect(self):
         """找出已经结束的进程，释放显卡；停掉卡住的。"""

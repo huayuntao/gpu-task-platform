@@ -60,7 +60,10 @@ public class SeedRunner implements ApplicationRunner {
             scripts.register(s.get("name").asText(), s.path("description").asText(), s.get("command").toString(),
                     s.get("params").toString(), s.has("metrics") ? s.get("metrics").toString() : "{}",
                     s.has("estimate") ? s.get("estimate").toString() : null, s.path("gpu").asBoolean(true),
-                    s.path("idleLimitS").asInt(IDLE_LIMIT_S));
+                    s.path("idleLimitS").asInt(IDLE_LIMIT_S), s.path("resumable").asBoolean(false));
+            if (s.path("hidden").asBoolean(false)) {
+                scripts.hide(s.get("name").asText());
+            }
         }
         for (JsonNode p : seed.path("pipelines")) {
             pipelines.register(p.get("name").asText(), p.get("steps").toString());

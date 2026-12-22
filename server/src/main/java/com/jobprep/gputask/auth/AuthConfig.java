@@ -48,6 +48,9 @@ public class AuthConfig implements WebMvcConfigurer {
 
         @Override
         public boolean preHandle(HttpServletRequest req, HttpServletResponse res, Object handler) {
+            if (req.getAttribute(CALLER) != null) {
+                return true;        // 异步的接口算完以后，框架会再走一遍这里，不用再查一次数据库
+            }
             String header = req.getHeader("Authorization");
             Caller caller = header != null && header.startsWith("Bearer ")
                     ? find.apply(Tokens.sha256(header.substring(7).trim())) : null;

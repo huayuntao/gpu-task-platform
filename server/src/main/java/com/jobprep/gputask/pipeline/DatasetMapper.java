@@ -8,17 +8,19 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
-/** 数据版本。没有修改和删除的方法：发布以后不能再变。 */
+/** 数据版本，由数据处理发布，或者在另一个版本上标注得到。没有修改和删除的方法：发布以后不能再变。 */
 @Mapper
 public interface DatasetMapper {
 
     record Dataset(Long id, String name, Integer version, Long runId, String path, String counts, String digest,
-            LocalDateTime createdAt, String userName) {
+            LocalDateTime createdAt, String userName, Long parentId, Long labelJobId) {
     }
 
     String COLUMNS = """
-            SELECT d.id, d.name, d.version, d.run_id, d.path, d.counts, d.digest, d.created_at, u.name AS user_name
-            FROM dataset_version d JOIN pipeline_run r ON r.id = d.run_id JOIN app_user u ON u.id = r.user_id
+            SELECT d.id, d.name, d.version, d.run_id, d.path, d.counts, d.digest, d.created_at, u.name AS user_name,
+                   d.parent_id, d.label_job_id
+            FROM dataset_version d LEFT JOIN pipeline_run r ON r.id = d.run_id LEFT JOIN label_job j ON j.id = d.label_job_id
+            JOIN app_user u ON u.id = COALESCE(r.user_id, j.user_id)
             """;
 
     /**
@@ -32,6 +34,18 @@ public interface DatasetMapper {
             """)
     void publish(@Param("name") String name, @Param("runId") long runId, @Param("path") String path,
             @Param("counts") String counts, @Param("digest") String digest);
+
+    /** 标注得到的版本，parentId 是在哪个版本上标的。 */
+    @Insert("""
+            INSERT INTO dataset_version (name, version, label_job_id, parent_id, path, counts, digest)
+            SELECT #{name}, COALESCE(MAX(version), 0) + 1, #{jobId}, #{parentId}, #{path}, #{counts}, #{digest}
+            FROM dataset_version WHERE name = #{name}
+            """)
+    void publishLabels(@Param("name") String name, @Param("jobId") long jobId, @Param("parentId") long parentId,
+            @Param("path") String path, @Param("counts") String counts, @Param("digest") String digest);
+
+    @Select(COLUMNS + " WHERE d.id = #{id}")
+    Dataset find(long id);
 
     /** 用“夜间道路 v1”这样的写法找。名字里不能有空格，所以不会有歧义。 */
     @Select(COLUMNS + """

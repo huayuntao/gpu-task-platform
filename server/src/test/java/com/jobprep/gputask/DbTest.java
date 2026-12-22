@@ -30,7 +30,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /** 连真实的 MySQL、RabbitMQ、Redis 测试（库名必须以 _test 结尾），因为要验证的正是索引、行锁、事务和消息。 */
-@SpringBootTest(properties = {"gputask.submit-per-minute=100000", "gputask.reserve-after-seconds=1800"})
+@SpringBootTest(properties = {"gputask.submit-per-minute=100000", "gputask.reserve-after-seconds=1800",
+        "gputask.preempt-interval-ms=3600000"})     // 收卡由测试自己调用，后台不定时跑
 abstract class DbTest {
 
     @Autowired JdbcTemplate jdbc;
@@ -50,7 +51,7 @@ abstract class DbTest {
     void clean() {
         assertThat(jdbc.queryForObject("SELECT DATABASE()", String.class)).endsWith("_test");
         // 用 DELETE 而不是 TRUNCATE：编号继续往上涨，上个测试还没处理完的消息就不会撞上新任务
-        for (String table : List.of("notification", "task_point", "task_attempt", "task", "search", "task_batch", "outbox", "change_log", "dataset_version", "pipeline_run", "pipeline", "code_version", "script", "worker", "app_user")) {
+        for (String table : List.of("label_result", "label_clip", "label_job", "notification", "task_point", "task_attempt", "task", "search", "task_batch", "outbox", "change_log", "dataset_version", "pipeline_run", "pipeline", "code_version", "script", "worker", "app_user")) {
             jdbc.execute("DELETE FROM " + table);
         }
         auth.saveUser("alice", "MEMBER", Tokens.sha256("a"), 2);
@@ -105,9 +106,9 @@ abstract class DbTest {
     void messagesHandled() {
         await().atMost(Duration.ofSeconds(10)).until(() -> count("""
                 outbox o LEFT JOIN consumed_message c
-                  ON c.message_id = o.id AND c.consumer = IF(o.topic = 'task.failed', 'analysis', 'notify')
+                  ON c.message_id = o.id AND c.consumer = CASE o.topic WHEN 'task.failed' THEN 'analysis' WHEN 'task.llm' THEN 'llm' ELSE 'notify' END
                 WHERE o.sent_at IS NULL
-                   OR (c.message_id IS NULL AND o.topic IN ('task.success', 'task.failed', 'task.analyzed'))""") == 0);
+                   OR (c.message_id IS NULL AND o.topic IN ('task.success', 'task.failed', 'task.analyzed', 'task.llm'))""") == 0);
     }
 
     /** 每个动作一个线程，同时起跑。 */

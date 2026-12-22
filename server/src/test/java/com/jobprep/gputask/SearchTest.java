@@ -315,9 +315,9 @@ class SearchTest extends DbTest {
         assertThat(report(t, 20, 21, 22).savedStep()).isEqualTo(3);             // 网络超时后整份重发
         assertThat(count("task_point WHERE task_id = ?", t.taskId())).isEqualTo(3);
         RenewResult bad = workers.renew(w1.id(), new RunningTask(t.taskId(), 1, "", Arrays.asList((Step) null)));
-        assertThat(bad).isEqualTo(new RenewResult(t.taskId(), 1, Action.CONTINUE, null));   // 存不进去也照样续租
+        assertThat(bad).isEqualTo(new RenewResult(t.taskId(), 1, Action.CONTINUE, null, null));   // 存不进去也照样续租
         jdbc.update("UPDATE task SET attempt = 2 WHERE id = ?", t.taskId());    // 任务已经换人执行，旧的不收
-        assertThat(report(t, 99)).isEqualTo(new RenewResult(t.taskId(), 1, Action.STOP, null));
+        assertThat(report(t, 99)).isEqualTo(new RenewResult(t.taskId(), 1, Action.STOP, null, null));
         assertThat(batches.detail(alice, id).results().get(0).curve().get(0)).containsExactly(1, 20);
     }
 
@@ -361,7 +361,7 @@ class SearchTest extends DbTest {
                  "count": 2, "seed": 1, "estimate": null, "minRatio": null, "maxRatio": null, "history": []}""");
         List<Group> groups = new Suggester(om, settings).suggest(request);
         assertThat(groups).hasSize(2).allSatisfy(g -> assertThat(g.params().get("epochs").asInt()).isBetween(1, 50));
-        TaskSettings broken = new TaskSettings(30, 3, 0, 30, "fair", List.of("python3", "-c", "raise SystemExit(3)"));
+        TaskSettings broken = new TaskSettings(30, 3, 0, 30, "fair", List.of("python3", "-c", "raise SystemExit(3)"), true, 60, 60, 300);
         assertThatThrownBy(() -> new Suggester(om, broken).suggest(request)).hasMessageContaining("推荐参数失败");
     }
 }

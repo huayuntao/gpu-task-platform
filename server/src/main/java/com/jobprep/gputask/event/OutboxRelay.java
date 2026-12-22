@@ -79,9 +79,15 @@ public class OutboxRelay {
         return confirm;
     }
 
+    /** 收到“已确认”只说明消息到了 RabbitMQ。没有队列要它时，也会确认，然后直接丢掉；这种会先退回来，不能当成发出去了。 */
     private static boolean confirmed(CorrelationData confirm) {
         try {
-            return confirm.getFuture().get(5, TimeUnit.SECONDS).isAck();
+            boolean ack = confirm.getFuture().get(5, TimeUnit.SECONDS).isAck();
+            if (confirm.getReturned() != null) {
+                log.warn("没有队列接收消息 {}（{}），留在数据库里，稍后重发", confirm.getId(), confirm.getReturned().getRoutingKey());
+                return false;
+            }
+            return ack;
         }
         catch (InterruptedException e) {
             Thread.currentThread().interrupt();

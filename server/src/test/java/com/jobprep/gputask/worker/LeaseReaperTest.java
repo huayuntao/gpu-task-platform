@@ -26,7 +26,7 @@ class LeaseReaperTest {
 
     private final TransactionTemplate tx = mock(TransactionTemplate.class);
 
-    private final LeaseReaper reaper = new LeaseReaper(tasks, null, null, new TaskSettings(30, 3, 1800, 30, "fair", List.of()), tx);
+    private final LeaseReaper reaper = new LeaseReaper(tasks, null, null, new TaskSettings(30, 3, 1800, 30, "fair", List.of(), true, 60, 60, 300), tx);
 
     private void tickAt(int second) {
         reaper.clock = Clock.fixed(Instant.EPOCH.plus(Duration.ofSeconds(second)), ZoneOffset.UTC);

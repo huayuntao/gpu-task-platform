@@ -1,0 +1,46 @@
+{
+ "args": {
+  "platforms": 1,
+  "threads": 16,
+  "users": 20,
+  "tasks": 5000,
+  "virtual": true
+ },
+ "cpus": 5,
+ "throttled": 0.991,
+ "submit_per_s": 1101,
+ "process_per_s": 175,
+ "success_once": 5000,
+ "attempts": 5000,
+ "notices": 5000,
+ "last_notice_after_s": 2.5,
+ "latency_ms": {
+  "submit": {
+   "p50": 11.3,
+   "p95": 32.9,
+   "p99": 39.6
+  },
+  "claim": {
+   "p50": 83.9,
+   "p95": 114.2,
+   "p99": 156.5
+  },
+  "finish": {
+   "p50": 6.4,
+   "p95": 42.0,
+   "p99": 50.1
+  }
+ },
+ "gc": {
+  "pauses": 218,
+  "total_ms": 993.9,
+  "max_ms": 49.2,
+  "p99_ms": 40.8
+ },
+ "pinned": {
+  "places": 1,
+  "holding": [
+   "java.base/java.io.DataOutputStream.write(DataOutputStream.java:115) <== monitors:1"
+  ]
+ }
+}

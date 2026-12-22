@@ -1,5 +1,5 @@
 """在真实环境走一遍：提交 → 领取 → 上显卡执行 → 保存结果。要先 scripts/serve.sh start。
-加参数 data 只检查数据处理和实验记录。"""
+加参数 data 只检查数据处理、标注和实验记录。"""
 import json
 import os
 import subprocess
@@ -17,7 +17,7 @@ TOKENS = {u["name"]: u["token"] for u in SEED["users"]}
 TASK_PYTHON = SEED["scripts"][0]["command"][0]
 
 
-def call(user, path, body=None):
+def call(user, path, body=None, raw=False):
     headers = {"Authorization": "Bearer " + TOKENS[user], "Content-Type": "application/json"}
     for i, port in enumerate(PORTS):
         req = urllib.request.Request(f"http://127.0.0.1:{port}/api{path}", headers=headers,
@@ -25,7 +25,7 @@ def call(user, path, body=None):
         try:
             with urllib.request.urlopen(req, timeout=10) as r:
                 data = r.read()
-                return r.status, json.loads(data) if data else None
+                return r.status, data if raw else json.loads(data) if data else None
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read())
         except OSError:
@@ -87,7 +87,9 @@ def main():
     check("站内通知里有失败原因", wait_notice("member1", oom, "显存不够"))
     batch()
     search()
-    experiment(*pipeline())
+    source, truth, base = pipeline()
+    experiment(source, truth, base)
+    labeling(base)
 
 
 def script_id(name):
@@ -219,8 +221,52 @@ def experiment(source, truth, base):
     check("发布后的数据被改过，训练会拒绝", d["task"]["status"] == "FAILED" and "和发布时不一样" in d["attempts"][0]["logTail"])
 
 
+def labeling(base):
+    """标注：两个人互相审核，全部通过后发布成新版本，用它训练，还能查到是在哪个版本上标的。"""
+    job = call("member1", "/label/jobs", {"submitNo": uuid.uuid4().hex, "name": "冒烟标注", "dataset": label(base), "clipSize": 20})[1]["id"]
+    state = lambda: next(j for j in call("member1", "/label/jobs")[1] if j["id"] == job)
+    claim = lambda user, review: call(user, f"/label/jobs/{job}/claim?review={str(review).lower()}", {})[1]
+    until = time.time() + 60
+    while state()["status"] == "PREPARING" and time.time() < until:
+        time.sleep(0.5)
+    first = claim("member1", False)
+    check("模型先画好了框，页面能看到图", sum(b is not None for b in first["boxes"]) >= 15
+          and call("member1", f"/label/clips/{first['clip']['id']}/images/{first['clip']['fromNo']}", raw=True)[1][:2] == b"\xff\xd8")
+    click = lambda: call("member1", f"/label/clips/{first['clip']['id']}/predict", {"no": first["clip"]["fromNo"], "x": 64, "y": 64})
+    until = time.time() + 120
+    while click()[0] != 200 and time.time() < until:
+        time.sleep(1)
+    check("有人开始标，推理服务自己开起来，点一下能画框", click()[0] == 200)
+    first["boxes"][0] = [1, 2, 30, 40]
+    call("member1", f"/label/clips/{first['clip']['id']}/submit", {"version": first["clip"]["version"], "boxes": first["boxes"]})
+    check("不能审核自己标的", claim("member1", True) is None)
+    for _ in range(20):
+        for user in ("member1", "member2"):
+            for review in (True, False):
+                got = claim(user, review)
+                if got and "clip" in got:
+                    c = got["clip"]
+                    call(user, f"/label/clips/{c['id']}/{'accept' if review else 'submit'}", {"version": c["version"], "boxes": got["boxes"]})
+        if state()["status"] in ("PUBLISHING", "DONE"):
+            break
+    until = time.time() + 60
+    while state()["status"] != "DONE" and time.time() < until:
+        time.sleep(0.5)
+    new = next(d for d in call("member1", "/datasets")[1] if d["labelJobId"] == job)
+    saved = json.loads((ROOT / "run" / "data" / new["path"] / "labels.json").read_text())
+    check("全部通过后自动发布，改过的框在里面", new["parentId"] == base["id"] and [1, 2, 30, 40] in saved.values()
+          and json.loads(new["counts"])["total"] == json.loads(base["counts"])["total"])
+    t = call("member1", "/tasks", {"submitNo": uuid.uuid4().hex, "scriptId": script_id("红外超分"), "gpuNeed": 1,
+                                   "params": {"data": label(new), "eval": label(base), "epochs": 2}})[1]["id"]
+    check("新版本能用来训练（和推理服务抢卡，要等它退掉）", wait("member1", t, timeout=500)["task"]["status"] == "SUCCESS")
+    steps = [s["name"] for s in call("member1", f"/experiments/{t}")[1]["experiment"]["data"][0]["steps"]]
+    check("倒查能看到处理的每一步，最后是标注", steps[-1] == "标注" and "多帧降噪" in steps)
+
+
 if __name__ == "__main__":
-    if sys.argv[1:] == ["data"]:        # 只走数据处理和实验记录
-        experiment(*pipeline())
+    if sys.argv[1:] == ["data"]:        # 只走数据处理、标注和实验记录
+        source, truth, base = pipeline()
+        experiment(source, truth, base)
+        labeling(base)
     else:
         main()

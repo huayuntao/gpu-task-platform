@@ -19,8 +19,8 @@ w.KILL_AFTER_SECONDS = 0.5
 
 
 class FakeClient:
-    def __init__(self, tasks=(), action="CONTINUE"):
-        self.tasks, self.finished, self.fail, self.action, self.renewed = list(tasks), [], [], action, []
+    def __init__(self, tasks=(), action="CONTINUE", grace=None):
+        self.tasks, self.finished, self.fail, self.action, self.renewed, self.grace = list(tasks), [], [], action, [], grace
 
     def post(self, path, body):
         if path == "/worker/claim":
@@ -29,7 +29,7 @@ class FakeClient:
             return self.tasks.pop(0) if fits else None
         if path == "/worker/renew":
             self.renewed.append(body)
-            return [{"taskId": t["taskId"], "attempt": t["attempt"], "action": self.action,
+            return [{"taskId": t["taskId"], "attempt": t["attempt"], "action": self.action, "graceSeconds": self.grace,
                      "savedStep": max((s["step"] for s in t["steps"]), default=None)} for t in body["tasks"]]
         if self.fail:
             raise self.fail.pop(0)
@@ -176,6 +176,32 @@ json.dump({'items': given['remove'] * 2}, open(out + '/report.json', 'w'))
         fourth = {**task(1, load), "attempt": 4}
         done = self.run_until(FakeClient([task(1, save), second, empty, fourth, task(2, load)]), 5)
         self.assertEqual([done[i]["logTail"].strip() for i in (1, 3, 4)], ["epoch 7", "epoch 7", "从头开始"])
+
+    def test_preempted_task_gets_time_to_save_a_checkpoint_and_resumes_from_it(self):
+        """收到 PREEMPT：按平台给的时间等脚本存好检查点；比取消的等待时间长。下一次执行从检查点接着跑。"""
+        code = ("import os,signal,sys,time\n"
+                "out = os.environ['TASK_OUTPUT_DIR']\n"
+                "def save(*_):\n"
+                "    time.sleep(1)\n"                                     # 存检查点要一会儿，比取消的 0.5 秒长
+                "    open(out + '/last.pt', 'w').write('epoch 3')\n"
+                "    sys.exit(143)\n"
+                "signal.signal(signal.SIGTERM, save)\n"
+                "prev = os.environ.get('TASK_PREV_OUTPUT_DIR')\n"
+                "print(open(prev + '/last.pt').read() if prev else '从头开始', flush=True)\n"
+                "time.sleep(0 if prev else 60)\n")
+        client = FakeClient([task(1, code)], grace=5)
+        self.loop(client, lambda: any(r["tasks"][0]["logTail"].strip() for r in client.renewed))
+        client.action = "PREEMPT"
+        while not client.finished:
+            self.worker.step()
+            time.sleep(0.02)
+        self.assertEqual(client.finished[0]["exitCode"], 143)
+        self.assertEqual(self.worker.free, ["0"])
+        client.action, client.tasks = "CONTINUE", [{**task(1, code), "attempt": 2}]
+        while len(client.finished) < 2:
+            self.worker.step()
+            time.sleep(0.02)
+        self.assertEqual(client.finished[1]["logTail"].strip(), "epoch 3")
 
     def test_two_gpus_run_two_tasks_together(self):
         client = FakeClient([task(1, "import time;time.sleep(30)"), task(2, "import time;time.sleep(30)")])

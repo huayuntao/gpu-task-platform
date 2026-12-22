@@ -1,26 +1,42 @@
 """压测：很多执行机同时领任务、交结果，看每秒能处理多少、有没有重复。任务是模拟的，领到立刻交结果。
 
-python bench/throughput.py --ports 8170 --threads 16 --users 20 --tasks 5000 --out x.json
+python bench/throughput.py --platforms 1 --threads 16 --users 20 --tasks 5000 --out x.json
+--virtual 用 Java 21 的虚拟线程处理请求；同时记 GC 停顿，虚拟线程被钉住（pinned）的地方也记下来。
 """
 import argparse
 import json
+import re
+import tempfile
 import threading
 import time
+from pathlib import Path
 
-from common import Platform, mysql, percentile, wait_notified
+from common import CPUS, PORT, ROOT, Platform, mysql, percentile, throttled, throttled_share, wait_notified
+
+
+def gc_pauses(folder):
+    """-Xlog:gc 每次停顿一行，例如 ... Pause Young (Normal) (G1 Evacuation Pause) 50M->10M(256M) 3.456ms"""
+    ms = [float(m) for f in Path(folder).glob("gc-*.log") for m in re.findall(r"Pause.*?([\d.]+)ms$", f.read_text(), re.M)]
+    return {"pauses": len(ms), "total_ms": round(sum(ms), 1), "max_ms": round(max(ms, default=0), 1),
+            "p99_ms": round(percentile(ms, .99), 1) if ms else 0}
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--ports", default="8170")
+    p.add_argument("--platforms", type=int, default=1)
     p.add_argument("--threads", type=int, default=16)
     p.add_argument("--users", type=int, default=20)
     p.add_argument("--tasks", type=int, default=5000)
+    p.add_argument("--virtual", action="store_true")
     p.add_argument("--out", required=True)
     a = p.parse_args()
     users = {f"u{i}": 64 for i in range(a.users)}
     workers = {f"m{i}": 8 for i in range(a.threads)}
-    with Platform(users, workers, ports=tuple(int(x) for x in a.ports.split(","))) as plat:
+    gc_dir = tempfile.TemporaryDirectory()
+    opts = f"-Xlog:gc:file={gc_dir.name}/gc-%p.log" + (" -Djdk.tracePinnedThreads=short" if a.virtual else "")
+    env = {"JAVA_TOOL_OPTIONS": opts, "SPRING_THREADS_VIRTUAL_ENABLED": str(a.virtual).lower()}
+    log, start = ROOT / "run" / "bench.log", (ROOT / "run" / "bench.log").stat().st_size
+    with Platform(users, workers, ports=tuple(PORT + i for i in range(a.platforms)), **env) as plat:
         script = plat.api("u0").call("/api/scripts")[0]["id"]
         lat = {"submit": [], "claim": [], "finish": []}
         lock = threading.Lock()
@@ -78,16 +94,24 @@ def main():
         a.tasks, done[0] = full, 0
         for v in lat.values():
             v.clear()
+        before = throttled()
         submit_s, work_s = run(submit), run(work)
+        share = throttled_share(before)
         drained = wait_notified()
         ok, attempts, notices = (int(mysql(q)[0][0]) for q in (
             "SELECT COUNT(*) FROM task WHERE status = 'SUCCESS' AND attempt = 1", "SELECT COUNT(*) FROM task_attempt",
             "SELECT COUNT(*) FROM notification"))
-    result = {"args": {k: v for k, v in vars(a).items() if k != "out"}, "submit_per_s": round(a.tasks / submit_s),
+    with open(log, "rb") as f:          # 被钉住时 JVM 往标准输出打一段栈，同一处只打一次；持有锁的那一帧后面标着 <== monitors
+        f.seek(start)
+        text = f.read().decode("utf-8", "replace")
+    pinned = {"places": text.count("reason:MONITOR"),
+              "holding": sorted({l.strip() for l in text.splitlines() if "<== monitors" in l})[:10]}
+    result = {"args": {k: v for k, v in vars(a).items() if k != "out"}, "cpus": CPUS, "throttled": share, "submit_per_s": round(a.tasks / submit_s),
               "process_per_s": round(a.tasks / work_s), "success_once": ok, "attempts": attempts,
               "notices": notices, "last_notice_after_s": drained,
               "latency_ms": {k: {"p50": round(percentile(v, .5), 1), "p95": round(percentile(v, .95), 1), "p99": round(percentile(v, .99), 1)}
-                             for k, v in lat.items()}}
+                             for k, v in lat.items()},
+              "gc": gc_pauses(gc_dir.name), "pinned": pinned if a.virtual else None}
     json.dump(result, open(a.out, "w"), ensure_ascii=False, indent=1)
     print(json.dumps(result, ensure_ascii=False))
 

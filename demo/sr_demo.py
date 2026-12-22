@@ -1,6 +1,7 @@
 """演示用：在显卡上训练一个 2 倍超分小网络，图片由程序生成。
 
-- 每轮保存检查点；重新执行时，从上一次留下的检查点接着训练
+- 每轮保存检查点（连同随机数状态）；重新执行时，从上一次留下的检查点接着训练，抽到的训练样本和不中断时一样
+- 借来的卡被收回时会收到 SIGTERM：不处理，进程直接结束，最多丢掉正在跑的这一轮
 - 每轮把清晰度写进 progress.jsonl，自动搜索时平台用它判断要不要提前停止
 - 结束时把指标写进 metrics.json，平台用它来排名
 """
@@ -75,6 +76,10 @@ if prev and Path(prev, "last.pt").exists():
     state = torch.load(Path(prev, "last.pt"), map_location=dev, weights_only=True)
     net.load_state_dict(state["net"])
     opt.load_state_dict(state["opt"])
+    if "rng" in state:                     # 随机数状态必须是 CPU 上的张量，上面 map_location 会把它搬到显卡上
+        torch.set_rng_state(state["rng"].cpu())
+        if dev == "cuda":
+            torch.cuda.set_rng_state(state["cuda_rng"].cpu())
     first = state["epoch"] + 1
     print(f"从检查点接着训练，第 {first} 轮开始", flush=True)
 print("设备", dev, torch.cuda.get_device_name(0) if dev == "cuda" else "", flush=True)
@@ -93,7 +98,8 @@ for epoch in range(first, a.epochs + 1):
         sys.exit(1)
     with open(out / "progress.jsonl", "a") as f:
         f.write(json.dumps({"step": epoch, "psnr": round(result, 3), "loss": round(loss.item(), 5)}) + "\n")
-    save(out / "last.pt", lambda f: torch.save({"net": net.state_dict(), "opt": opt.state_dict(), "epoch": epoch}, f))
+    rng = {"rng": torch.get_rng_state(), **({"cuda_rng": torch.cuda.get_rng_state()} if dev == "cuda" else {})}
+    save(out / "last.pt", lambda f: torch.save({"net": net.state_dict(), "opt": opt.state_dict(), "epoch": epoch, **rng}, f))
 
 result = evaluate()
 with torch.no_grad():

@@ -61,7 +61,9 @@ stop() {
 }
 
 start_server() {   # start_server 端口
-  PORT=$1 SEED_FILE=run/seed.json launch "server-$1" java -Xmx384m -jar server/target/gpu-task-server.jar
+  mkdir -p run/data
+  # 两份平台各排各的队，每份最多 4 张图，加起来还是不到 1 秒
+  PORT=$1 SEED_FILE=run/seed.json DATA_DIR=$PWD/run/data PREDICT_REPLICAS=${PREDICT_REPLICAS:-1} PREDICT_MAX_IMAGES=${PREDICT_MAX_IMAGES:-4} launch "server-$1" java -Xmx384m -jar server/target/gpu-task-server.jar
   for _ in $(seq 120); do ready "$1" && return; alive "server-$1" || break; sleep 0.3; done
   echo "平台 $1 没有启动成功，看 run/server-$1.log"; exit 1
 }
@@ -81,6 +83,7 @@ case "$1" in
     "$PY" -m unittest discover -s worker/tests || exit 1
     "$TASK_PYTHON" -m unittest discover -s search/tests || exit 1
     "$TASK_PYTHON" -m unittest discover -s pipeline/tests || exit 1
+    "$TASK_PYTHON" -m unittest discover -s predict/tests || exit 1
     export DB_URL="jdbc:mysql://127.0.0.1:3306/gpu_task_test?$DB" MQ_URL=amqp://127.0.0.1:5672/test \
       REDIS_URL=redis://127.0.0.1:6379/1 TASK_LLM_KEY=
     cd server && mvn -q -B clean package ;;
